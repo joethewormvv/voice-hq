@@ -6,7 +6,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -18,9 +18,25 @@ app = FastAPI(title="Voice HQ")
 
 def db():
     conn = sqlite3.connect(DB)
+    conn.row_factory = sqlite3.Row
     conn.execute("""
-        CREATE TABLE IF NOT EXISTS agent (
-            id INTEGER PRIMARY KEY CHECK (id=1),
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS sessions (
+            token_hash TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            expires_at INTEGER NOT NULL
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS agents (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
             business_name TEXT, agent_name TEXT, voice TEXT,
             greeting TEXT, instructions TEXT
         )
@@ -28,18 +44,63 @@ def db():
     conn.execute("""
         CREATE TABLE IF NOT EXISTS calls (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
             mode TEXT, transcript TEXT,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    columns = [row["name"] for row in conn.execute("PRAGMA table_info(calls)")]
+    if "user_id" not in columns:
+        conn.execute("ALTER TABLE calls ADD COLUMN user_id INTEGER REFERENCES users(id)")
+    # Preserve the original single-business setup for the first account owner.
     conn.execute("""
-        INSERT OR IGNORE INTO agent
-        VALUES (1,'My Business','Alex','default',
-        'Thanks for calling! How can I help?',
-        'Be friendly, helpful, and concise.')
+        CREATE TABLE IF NOT EXISTS legacy_agent (
+            id INTEGER PRIMARY KEY, business_name TEXT, agent_name TEXT,
+            voice TEXT, greeting TEXT, instructions TEXT
+        )
     """)
+    old_agent = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='agent'").fetchone()
+    if old_agent:
+        conn.execute("INSERT OR IGNORE INTO legacy_agent SELECT * FROM agent")
+        conn.execute("DROP TABLE agent")
     conn.commit()
     return conn
+
+
+def password_hash(password, salt=None):
+    salt = salt or os.urandom(16)
+    digest = __import__("hashlib").pbkdf2_hmac("sha256", password.encode(), salt, 310000)
+    return salt.hex() + ":" + digest.hex()
+
+
+def verify_password(password, stored):
+    try:
+        salt_hex, digest_hex = stored.split(":", 1)
+        candidate = password_hash(password, bytes.fromhex(salt_hex)).split(":", 1)[1]
+        return __import__("hmac").compare_digest(candidate, digest_hex)
+    except (ValueError, TypeError):
+        return False
+
+
+def session_user(request):
+    token = request.cookies.get("voice_hq_session")
+    if not token:
+        raise HTTPException(status_code=401, detail="Please sign in.")
+    token_hash = __import__("hashlib").sha256(token.encode()).hexdigest()
+    conn = db()
+    row = conn.execute(
+        "SELECT user_id FROM sessions WHERE token_hash=? AND expires_at>?",
+        (token_hash, int(__import__("time").time()))
+    ).fetchone()
+    conn.close()
+    if not row:
+        raise HTTPException(status_code=401, detail="Your session expired. Please sign in again.")
+    return row["user_id"]
+
+
+class Account(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+    password: str = Field(min_length=10, max_length=200)
 
 
 class Agent(BaseModel):
@@ -72,26 +133,96 @@ def health():
     }
 
 
+@app.post("/api/auth/register")
+def register(payload: Account, response: Response):
+    email = payload.email.strip().lower()
+    if "@" not in email or "." not in email.rsplit("@", 1)[-1]:
+        raise HTTPException(status_code=400, detail="Enter a valid email address.")
+    conn = db()
+    if conn.execute("SELECT 1 FROM users WHERE email=?", (email,)).fetchone():
+        conn.close()
+        raise HTTPException(status_code=409, detail="An account with this email already exists.")
+    cur = conn.execute("INSERT INTO users(email,password_hash) VALUES (?,?)",
+                       (email, password_hash(payload.password)))
+    user_id = cur.lastrowid
+    legacy = conn.execute("SELECT business_name,agent_name,voice,greeting,instructions FROM legacy_agent WHERE id=1").fetchone()
+    if legacy and conn.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"] == 1:
+        values = tuple(legacy)
+    else:
+        values = ("My Business", "Alex", "default", "Thanks for calling! How can I help?", "Be friendly, helpful, and concise.")
+    conn.execute("INSERT INTO agents VALUES (?,?,?,?,?,?)", (user_id, *values))
+    conn.execute("UPDATE calls SET user_id=? WHERE user_id IS NULL", (user_id,))
+    token = __import__("secrets").token_urlsafe(32)
+    conn.execute("INSERT INTO sessions VALUES (?,?,?)",
+                 (__import__("hashlib").sha256(token.encode()).hexdigest(), user_id,
+                  int(__import__("time").time()) + 60 * 60 * 24 * 30))
+    conn.commit()
+    conn.close()
+    response.set_cookie("voice_hq_session", token, httponly=True, secure=True, samesite="lax", max_age=60*60*24*30)
+    return {"signed_in": True, "email": email}
+
+
+@app.post("/api/auth/login")
+def login(payload: Account, response: Response):
+    email = payload.email.strip().lower()
+    conn = db()
+    row = conn.execute("SELECT id,password_hash FROM users WHERE email=?", (email,)).fetchone()
+    if not row or not verify_password(payload.password, row["password_hash"]):
+        conn.close()
+        raise HTTPException(status_code=401, detail="Email or password is incorrect.")
+    token = __import__("secrets").token_urlsafe(32)
+    conn.execute("INSERT INTO sessions VALUES (?,?,?)",
+                 (__import__("hashlib").sha256(token.encode()).hexdigest(), row["id"],
+                  int(__import__("time").time()) + 60 * 60 * 24 * 30))
+    conn.commit()
+    conn.close()
+    response.set_cookie("voice_hq_session", token, httponly=True, secure=True, samesite="lax", max_age=60*60*24*30)
+    return {"signed_in": True, "email": email}
+
+
+@app.post("/api/auth/logout")
+def logout(request: Request, response: Response):
+    token = request.cookies.get("voice_hq_session")
+    if token:
+        conn = db()
+        conn.execute("DELETE FROM sessions WHERE token_hash=?",
+                     (__import__("hashlib").sha256(token.encode()).hexdigest(),))
+        conn.commit()
+        conn.close()
+    response.delete_cookie("voice_hq_session")
+    return {"signed_out": True}
+
+
+@app.get("/api/auth/me")
+def auth_me(request: Request):
+    user_id = session_user(request)
+    conn = db()
+    row = conn.execute("SELECT email FROM users WHERE id=?", (user_id,)).fetchone()
+    conn.close()
+    return {"signed_in": True, "email": row["email"]}
+
+
 @app.get("/api/agent")
-def get_agent():
+def get_agent(request: Request):
+    user_id = session_user(request)
     conn = db()
     row = conn.execute(
-        "SELECT business_name,agent_name,voice,greeting,instructions FROM agent WHERE id=1"
+        "SELECT business_name,agent_name,voice,greeting,instructions FROM agents WHERE user_id=?",
+        (user_id,)
     ).fetchone()
     conn.close()
-    return dict(zip(
-        ["business_name", "agent_name", "voice", "greeting", "instructions"], row
-    ))
+    return dict(zip(["business_name", "agent_name", "voice", "greeting", "instructions"], row))
 
 
 @app.post("/api/agent")
-def save_agent(agent: Agent):
+def save_agent(agent: Agent, request: Request):
+    user_id = session_user(request)
     conn = db()
     conn.execute("""
-        UPDATE agent SET business_name=?,agent_name=?,voice=?,
-        greeting=?,instructions=? WHERE id=1
+        UPDATE agents SET business_name=?,agent_name=?,voice=?,
+        greeting=?,instructions=? WHERE user_id=?
     """, (agent.business_name, agent.agent_name, agent.voice,
-          agent.greeting, agent.instructions))
+          agent.greeting, agent.instructions, user_id))
     conn.commit()
     conn.close()
     return {"saved": True}
@@ -171,10 +302,10 @@ def generate_reply(agent, message, mode):
 
 
 @app.post("/api/chat")
-def chat(payload: Chat):
+def chat(payload: Chat, request: Request):\n    user_id = session_user(request)
     conn = db()
     agent = conn.execute(
-        "SELECT business_name,agent_name,greeting,instructions FROM agent WHERE id=1"
+        "SELECT business_name,agent_name,greeting,instructions FROM agents WHERE user_id=?",\n        (user_id,)
     ).fetchone()
     reply, ai_status = generate_reply(agent, payload.message, payload.mode)
     transcript = f"Caller: {payload.message}\nAgent: {reply}"
@@ -189,13 +320,13 @@ def chat(payload: Chat):
 
 
 @app.post("/api/speak")
-def speak(payload: Speech):
+def speak(payload: Speech, request: Request):\n    user_id = session_user(request)
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
         raise HTTPException(status_code=503, detail="Gemini API key is not configured.")
 
     conn = db()
-    row = conn.execute("SELECT voice FROM agent WHERE id=1").fetchone()
+    row = conn.execute("SELECT voice FROM agents WHERE user_id=?", (user_id,)).fetchone()
     conn.close()
     voice = (row[0] if row else "Kore") or "Kore"
     if voice == "default":
@@ -242,10 +373,10 @@ def speak(payload: Speech):
 
 
 @app.get("/api/calls")
-def calls():
+def calls(request: Request):\n    user_id = session_user(request)
     conn = db()
     rows = conn.execute(
-        "SELECT id,mode,transcript,created_at FROM calls ORDER BY id DESC LIMIT 50"
+        "SELECT id,mode,transcript,created_at FROM calls WHERE user_id=? ORDER BY id DESC LIMIT 50", (user_id,)
     ).fetchall()
     conn.close()
     return [
