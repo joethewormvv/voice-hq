@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -18,7 +17,10 @@ label{display:block;margin:12px 0 5px;color:#cbd5e1}
 input,textarea,select{width:100%;padding:12px;border-radius:10px;border:1px solid #3a4968;background:#0d1528;color:white}
 textarea{min-height:85px}
 button{border:0;border-radius:10px;padding:12px 16px;background:#858bff;color:#080d20;font-weight:bold;margin-top:12px}
-#reply{white-space:pre-wrap;background:#0d1528;padding:14px;border-radius:10px;min-height:45px}
+button:disabled{opacity:.6}
+#reply{white-space:pre-wrap;background:#0d1528;padding:14px;border-radius:10px;min-height:45px;line-height:1.5}
+.status{font-size:13px;margin-top:8px}
+.call{white-space:pre-wrap;border-top:1px solid #293653;padding:12px 0;line-height:1.45}
 </style>
 </head>
 <body>
@@ -26,42 +28,33 @@ button{border:0;border-radius:10px;padding:12px 16px;background:#858bff;color:#0
 <section class="hero">
 <h1>Voice HQ</h1>
 <div class="muted">Your business voice-agent control room</div>
-<p class="muted">Configure your assistant and test a simulated conversation.</p>
+<p class="muted">Configure your assistant and test a simulated conversation. Phone calls are not connected yet.</p>
 </section>
 
 <div class="grid">
 <section class="card">
 <h2>Agent setup</h2>
-<label>Business name</label>
-<input id="business_name">
-<label>Agent name</label>
-<input id="agent_name">
+<label>Business name</label><input id="business_name">
+<label>Agent name</label><input id="agent_name">
 <label>Device voice</label>
-<select id="voice">
-<option value="default">Default device voice</option>
-<option value="female">Female (if available)</option>
-<option value="male">Male (if available)</option>
-</select>
-<label>Greeting</label>
-<textarea id="greeting"></textarea>
-<label>Instructions</label>
-<textarea id="instructions"></textarea>
-<button onclick="save()">Save agent</button>
-<p id="saved" class="muted"></p>
+<select id="voice"><option value="default">Default device voice</option></select>
+<p class="muted">Available voices depend on the phone or browser. This controls spoken test replies.</p>
+<label>Greeting</label><textarea id="greeting"></textarea>
+<label>Instructions</label><textarea id="instructions"></textarea>
+<button id="saveButton" onclick="save()">Save agent</button>
+<p id="saved" class="muted" role="status"></p>
 </section>
 
 <section class="card">
 <h2>Call simulator</h2>
 <label>Call type</label>
-<select id="mode">
-<option value="inbound">Inbound simulation</option>
-<option value="outbound">Outbound simulation</option>
-</select>
+<select id="mode"><option value="inbound">Inbound simulation</option><option value="outbound">Outbound simulation</option></select>
 <label>Caller message</label>
 <textarea id="message" placeholder="Hi, I'd like to book an appointment..."></textarea>
-<button onclick="send()">Test conversation</button>
+<button id="sendButton" onclick="send()">Test conversation</button>
 <h3>Agent response</h3>
-<div id="reply">Your response will appear here.</div>
+<div id="reply" aria-live="polite">Your response will appear here.</div>
+<p id="aiStatus" class="status muted">AI connection status will appear here.</p>
 <button onclick="speak()">Speak response</button>
 </section>
 </div>
@@ -71,57 +64,109 @@ button{border:0;border-radius:10px;padding:12px 16px;background:#858bff;color:#0
 <div id="calls" class="muted">No calls yet.</div>
 </section>
 </main>
-
 <script>
-async function load(){
-try{
-let a=await(await fetch('/api/agent')).json();
-for(let k in a)document.getElementById(k).value=a[k];
-refresh();
-}catch(e){
-document.getElementById('saved').textContent='Could not load settings.';
+let availableVoices = [];
+function loadVoices(){
+  if(!('speechSynthesis' in window)) return;
+  availableVoices = speechSynthesis.getVoices();
+  const select = document.getElementById('voice');
+  const current = select.value;
+  select.innerHTML = '';
+  const fallback = document.createElement('option');
+  fallback.value = 'default'; fallback.textContent = 'Default device voice';
+  select.appendChild(fallback);
+  availableVoices.forEach(v=>{
+    const option=document.createElement('option');
+    option.value=v.name; option.textContent=v.name+' ('+v.lang+')';
+    select.appendChild(option);
+  });
+  if([...select.options].some(o=>o.value===current)) select.value=current;
 }
-}
-
-async function save(){
-let a={};
-['business_name','agent_name','voice','greeting','instructions'].forEach(k=>a[k]=document.getElementById(k).value);
-let r=await fetch('/api/agent',{
-method:'POST',
-headers:{'Content-Type':'application/json'},
-body:JSON.stringify(a)
-});
-document.getElementById('saved').textContent=r.ok?'Saved!':'Save failed.';
-}
-
-async function send(){
-let message=document.getElementById('message').value;
-if(!message.trim())return;
-let mode=document.getElementById('mode').value;
-let r=await fetch('/api/chat',{
-method:'POST',
-headers:{'Content-Type':'application/json'},
-body:JSON.stringify({message,mode})
-});
-let data=await r.json();
-document.getElementById('reply').textContent=data.reply;
-refresh();
-}
-
-function speak(){
-let t=document.getElementById('reply').textContent;
 if('speechSynthesis' in window){
-let u=new SpeechSynthesisUtterance(t);
-speechSynthesis.speak(u);
-}
+  loadVoices();
+  speechSynthesis.onvoiceschanged=loadVoices;
 }
 
+async function load(){
+  try{
+    const response=await fetch('/api/agent');
+    if(!response.ok) throw new Error('settings request failed');
+    const agent=await response.json();
+    for(const key of ['business_name','agent_name','voice','greeting','instructions']){
+      document.getElementById(key).value=agent[key] ?? '';
+    }
+    refresh();
+    loadVoices();
+  }catch(e){
+    document.getElementById('saved').textContent='Could not load settings. Refresh and try again.';
+  }
+}
+async function save(){
+  const button=document.getElementById('saveButton');
+  button.disabled=true;
+  const agent={};
+  ['business_name','agent_name','voice','greeting','instructions'].forEach(k=>agent[k]=document.getElementById(k).value);
+  try{
+    const response=await fetch('/api/agent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(agent)});
+    document.getElementById('saved').textContent=response.ok?'Agent settings saved.':'Save failed. Please try again.';
+  }catch(e){document.getElementById('saved').textContent='Could not reach the server.';}
+  finally{button.disabled=false;}
+}
+async function send(){
+  const message=document.getElementById('message').value.trim();
+  if(!message) return;
+  const button=document.getElementById('sendButton');
+  button.disabled=true;
+  document.getElementById('reply').textContent='Thinking…';
+  try{
+    const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message,mode:document.getElementById('mode').value})});
+    const data=await response.json();
+    if(!response.ok) throw new Error(data.detail || 'Request failed');
+    document.getElementById('reply').textContent=data.reply;
+    const status={
+      connected:'Live AI connected',
+      not_configured:'AI not connected — add OPENAI_API_KEY in Render environment settings',
+      provider_error:'AI provider rejected the request — check Render environment settings',
+      connection_error:'Could not reach the AI provider'
+    };
+    document.getElementById('aiStatus').textContent=status[data.ai_status] || 'Reply generated';
+    refresh();
+  }catch(e){
+    document.getElementById('reply').textContent='Could not complete the test. Please try again.';
+    document.getElementById('aiStatus').textContent=e.message;
+  }finally{button.disabled=false;}
+}
+function speak(){
+  const text=document.getElementById('reply').textContent;
+  if(!('speechSynthesis' in window) || !text.trim()) return;
+  speechSynthesis.cancel();
+  const utterance=new SpeechSynthesisUtterance(text);
+  const selected=document.getElementById('voice').value;
+  const voice=availableVoices.find(v=>v.name===selected);
+  if(voice) utterance.voice=voice;
+  utterance.rate=0.96;
+  utterance.pitch=1;
+  speechSynthesis.speak(utterance);
+}
 async function refresh(){
-let r=await fetch('/api/calls');
-let a=await r.json();
-document.getElementById('calls').innerHTML=a.length?
-a.map(x=>`<p><b>${x.mode}</b> — ${x.transcript}</p>`).join(''):
-'No calls yet.';
+  try{
+    const response=await fetch('/api/calls');
+    if(!response.ok) return;
+    const records=await response.json();
+    const container=document.getElementById('calls');
+    container.replaceChildren();
+    if(!records.length){container.textContent='No calls yet.';return;}
+    records.forEach(record=>{
+      const item=document.createElement('div');
+      item.className='call';
+      const heading=document.createElement('strong');
+      heading.textContent=record.mode+' — ';
+      const transcript=document.createElement('span');
+      transcript.textContent=record.transcript;
+      item.append(heading,transcript);
+      container.appendChild(item);
+    });
+  }catch(e){}
 }
 load();
 </script>
