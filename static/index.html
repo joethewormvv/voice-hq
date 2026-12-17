@@ -32,6 +32,19 @@ button:disabled{opacity:.6}
 <div id="serviceStatus" class="health" role="status" aria-live="polite">Checking AI connection…</div>
 </section>
 
+<section class="card" id="authPanel" style="margin-top:16px">
+<h2>Your private business workspace</h2>
+<p class="muted">Create an account or sign in. Each account has its own receptionist settings and call history.</p>
+<label>Email</label><input id="authEmail" type="email" autocomplete="email" placeholder="you@business.com">
+<label>Password</label><input id="authPassword" type="password" autocomplete="current-password" minlength="10" placeholder="At least 10 characters">
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+<button id="loginButton" onclick="authenticate('login')">Sign in</button>
+<button id="registerButton" onclick="authenticate('register')">Create account</button>
+</div>
+<p id="authMessage" class="muted" role="status"></p>
+</section>
+
+<div id="dashboard">
 <div class="grid">
 <section class="card">
 <h2>Agent setup</h2>
@@ -81,10 +94,12 @@ button:disabled{opacity:.6}
 </section>
 </div>
 
+<div style="display:flex;justify-content:flex-end"><button onclick="signOut()">Sign out</button></div>
 <section class="card" style="margin-top:16px">
 <h2>Recent test calls</h2>
 <div id="calls" class="muted">No calls yet.</div>
 </section>
+</div>
 </main>
 <script>
 let currentAudio = null;
@@ -291,8 +306,39 @@ async function refresh(){
     });
   }catch(e){}
 }
-load();
-checkHealth();
+async function authenticate(action){
+  const email=document.getElementById('authEmail').value.trim();
+  const password=document.getElementById('authPassword').value;
+  const message=document.getElementById('authMessage');
+  message.textContent=action==='register'?'Creating your private workspace…':'Signing in…';
+  try{
+    const response=await fetch('/api/auth/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password})});
+    const data=await response.json();
+    if(!response.ok) throw new Error(data.detail || 'Could not sign in.');
+    message.textContent='Signed in.';
+    await initAuth();
+  }catch(error){message.textContent=error.message;}
+}
+async function signOut(){
+  await fetch('/api/auth/logout',{method:'POST'});
+  document.getElementById('dashboard').style.display='none';
+  document.getElementById('authPanel').style.display='block';
+  document.getElementById('authMessage').textContent='You are signed out.';
+}
+async function initAuth(){
+  try{
+    const response=await fetch('/api/auth/me',{cache:'no-store'});
+    if(!response.ok) throw new Error('Not signed in');
+    document.getElementById('authPanel').style.display='none';
+    document.getElementById('dashboard').style.display='block';
+    await load();
+    await checkHealth();
+  }catch(error){
+    document.getElementById('authPanel').style.display='block';
+    document.getElementById('dashboard').style.display='none';
+  }
+}
+initAuth();
 </script>
 </body>
 </html>
