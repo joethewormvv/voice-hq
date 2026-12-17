@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import sqlite3
@@ -5,7 +6,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -52,6 +53,10 @@ class Agent(BaseModel):
 class Chat(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     mode: str = Field(default="inbound", pattern="^(inbound|outbound)$")
+
+
+class Speech(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
 
 
 @app.get("/api/health")
@@ -177,6 +182,62 @@ def chat(payload: Chat):
     conn.commit()
     conn.close()
     return {"reply": reply, "ai_status": ai_status}
+
+
+
+@app.post("/api/speak")
+def speak(payload: Speech):
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        raise HTTPException(status_code=503, detail="Gemini API key is not configured.")
+
+    conn = db()
+    row = conn.execute("SELECT voice FROM agent WHERE id=1").fetchone()
+    conn.close()
+    voice = (row[0] if row else "Kore") or "Kore"
+    if voice == "default":
+        voice = "Kore"
+
+    model = os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-lite-tts")
+    body = json.dumps({
+        "contents": [{
+            "role": "user",
+            "parts": [{
+                "text": payload.text,
+                "speechMetadata": {
+                    "style": "Natural, warm, friendly human conversation. Clear pronunciation, relaxed moderate pace, and natural pauses. Sound helpful and confident, not like a robotic announcement."
+                }
+            }]
+        }],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {"voiceConfig": {"voice": voice}}
+        }
+    }).encode()
+    req = urllib.request.Request(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        data=body,
+        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+        method="POST"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=45) as response:
+            result = json.loads(response.read().decode())
+        candidates = result.get("candidates") or []
+        parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
+        audio = next((p.get("inlineData") for p in parts if p.get("inlineData", {}).get("data")), None)
+        if not audio:
+            raise HTTPException(status_code=502, detail="Gemini TTS returned no audio. Try again or check TTS model access.")
+        return {"audio": audio["data"], "mime_type": audio.get("mimeType", "audio/wav"), "voice": voice}
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode(errors="replace")[:700]
+        raise HTTPException(status_code=exc.code, detail=f"Gemini voice error: {detail}")
+    except urllib.error.URLError:
+        raise HTTPException(status_code=502, detail="Voice service could not be reached. Please try again.")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Voice generation failed: {type(exc).__name__}")
 
 
 @app.get("/api/calls")
