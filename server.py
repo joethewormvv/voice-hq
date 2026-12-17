@@ -310,8 +310,8 @@ def chat(payload: Chat, request: Request):\n    user_id = session_user(request)
     reply, ai_status = generate_reply(agent, payload.message, payload.mode)
     transcript = f"Caller: {payload.message}\nAgent: {reply}"
     conn.execute(
-        "INSERT INTO calls (mode,transcript) VALUES (?,?)",
-        (payload.mode, transcript)
+        "INSERT INTO calls (user_id,mode,transcript) VALUES (?,?,?)",
+        (user_id, payload.mode, transcript)
     )
     conn.commit()
     conn.close()
