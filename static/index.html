@@ -28,7 +28,7 @@ button:disabled{opacity:.6}
 <section class="hero">
 <h1>Voice HQ</h1>
 <div class="muted">Your business voice-agent control room</div>
-<p class="muted">Configure your assistant and test a simulated conversation. Live phone calling is not connected yet.</p>
+<p class="muted">Build and test your AI receptionist with free browser-based voice. No Twilio account or paid phone provider needed for these tests.</p>
 <div id="serviceStatus" class="health" role="status" aria-live="polite">Checking AI connection…</div>
 </section>
 
@@ -56,12 +56,13 @@ button:disabled{opacity:.6}
 </section>
 
 <section class="card">
-<h2>Call simulator</h2>
+<h2>Live voice test</h2>
+<p class="muted">Use your microphone to talk to your AI receptionist. Voice playback uses your device browser; no phone carrier is needed.</p>
 <label>Call type</label>
 <select id="mode"><option value="inbound">Inbound simulation</option><option value="outbound">Outbound simulation</option></select>
 <label>Caller message</label>
 <textarea id="message" placeholder="Hi, I'd like to book an appointment..."></textarea>
-<button id="sendButton" onclick="send()">Test conversation</button>
+<div style="display:flex;gap:8px;flex-wrap:wrap"><button id="sendButton" onclick="send()">Send message</button><button id="micButton" onclick="toggleMic()">🎙 Talk to agent</button><button id="autoButton" onclick="toggleAuto()">Hands-free: Off</button></div>
 <h3>Agent response</h3>
 <div id="reply" aria-live="polite">Your response will appear here.</div>
 <p id="aiStatus" class="status muted">AI connection status will appear here.</p>
@@ -76,6 +77,77 @@ button:disabled{opacity:.6}
 </main>
 <script>
 let currentAudio = null;
+let recognition = null;
+let listening = false;
+let handsFree = false;
+let browserVoice = null;
+
+function chooseBrowserVoice(){
+  if(!('speechSynthesis' in window)) return null;
+  const voices=window.speechSynthesis.getVoices();
+  return voices.find(v=>/en-US/i.test(v.lang) && /natural|neural|premium/i.test(v.name))
+    || voices.find(v=>/en-US/i.test(v.lang))
+    || voices.find(v=>/^en/i.test(v.lang)) || null;
+}
+if('speechSynthesis' in window){
+  browserVoice=chooseBrowserVoice();
+  window.speechSynthesis.onvoiceschanged=()=>{browserVoice=chooseBrowserVoice();};
+}
+function browserSpeak(text){
+  return new Promise(resolve=>{
+    if(!('speechSynthesis' in window)){resolve(false);return;}
+    window.speechSynthesis.cancel();
+    const utterance=new SpeechSynthesisUtterance(text);
+    utterance.rate=0.96; utterance.pitch=1.0;
+    if(browserVoice) utterance.voice=browserVoice;
+    utterance.onend=()=>resolve(true);
+    utterance.onerror=()=>resolve(false);
+    window.speechSynthesis.speak(utterance);
+  });
+}
+function setupRecognition(){
+  const SpeechRecognition=window.SpeechRecognition || window.webkitSpeechRecognition;
+  if(!SpeechRecognition) return false;
+  recognition=new SpeechRecognition();
+  recognition.lang='en-US'; recognition.interimResults=false; recognition.continuous=false;
+  recognition.onstart=()=>{listening=true;document.getElementById('micButton').textContent='Listening…';};
+  recognition.onresult=async event=>{
+    const spoken=event.results[event.results.length-1][0].transcript;
+    document.getElementById('message').value=spoken;
+    await send();
+    if(handsFree){
+      await browserSpeak(document.getElementById('reply').textContent);
+      if(handsFree) setTimeout(()=>{try{recognition.start();}catch(e){}},450);
+    }
+  };
+  recognition.onerror=event=>{document.getElementById('aiStatus').textContent='Microphone: '+event.error+'. Check browser microphone permission.';};
+  recognition.onend=()=>{listening=false;document.getElementById('micButton').textContent='🎙 Talk to agent';};
+  return true;
+}
+function toggleMic(){
+  if(!recognition && !setupRecognition()){
+    document.getElementById('aiStatus').textContent='Voice input is not supported in this browser. Try Chrome and allow microphone access.';
+    return;
+  }
+  if(listening){recognition.stop();return;}
+  try{recognition.start();}catch(e){document.getElementById('aiStatus').textContent='Microphone is starting. Try again in a moment.';}
+}
+function toggleAuto(){
+  handsFree=!handsFree;
+  document.getElementById('autoButton').textContent='Hands-free: '+(handsFree?'On':'Off');
+  if(handsFree){
+    if(!recognition && !setupRecognition()){
+      handsFree=false;document.getElementById('autoButton').textContent='Hands-free: Off';
+      document.getElementById('aiStatus').textContent='Hands-free voice is not supported by this browser.';
+      return;
+    }
+    document.getElementById('aiStatus').textContent='Hands-free mode on. Tap Talk to agent to begin.';
+  }else{
+    if(recognition && listening) recognition.stop();
+    if('speechSynthesis' in window) window.speechSynthesis.cancel();
+    document.getElementById('aiStatus').textContent='Hands-free mode off.';
+  }
+}
 
 async function checkHealth(){
   const el=document.getElementById('serviceStatus');
@@ -148,25 +220,10 @@ async function speak(){
   const button=document.querySelector('button[onclick="speak()"]');
   const status=document.getElementById('aiStatus');
   button.disabled=true;
-  status.textContent='Creating natural AI voice…';
+  status.textContent='Speaking with your device voice (free)…';
   try{
-    const response=await fetch('/api/speak',{
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({text})
-    });
-    const data=await response.json();
-    if(!response.ok) throw new Error(data.detail || 'Voice generation failed');
-    const binary=atob(data.audio);
-    const bytes=new Uint8Array(binary.length);
-    for(let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
-    const blob=new Blob([bytes],{type:data.mime_type || 'audio/wav'});
-    if(currentAudio){currentAudio.pause();URL.revokeObjectURL(currentAudio.src);}
-    currentAudio=new Audio(URL.createObjectURL(blob));
-    await currentAudio.play();
-    status.textContent='Speaking with Gemini AI voice: '+data.voice;
-  }catch(e){
-    status.textContent='AI voice error: '+e.message;
+    const ok=await browserSpeak(text);
+    status.textContent=ok?'Spoken using your device voice. No paid voice service used.':'This browser does not support spoken playback.';
   }finally{button.disabled=false;}
 }
 async function refresh(){
