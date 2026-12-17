@@ -81,11 +81,11 @@ async function load(){
     const response=await fetch('/api/agent');
     if(!response.ok) throw new Error('settings request failed');
     const agent=await response.json();
+    if(agent.voice==='default' || !agent.voice) agent.voice='Kore';
     for(const key of ['business_name','agent_name','voice','greeting','instructions']){
       document.getElementById(key).value=agent[key] ?? '';
     }
     refresh();
-    loadVoices();
   }catch(e){
     document.getElementById('saved').textContent='Could not load settings. Refresh and try again.';
   }
