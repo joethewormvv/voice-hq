@@ -255,7 +255,7 @@ def generate_reply(agent, message, mode, history=None):
             body = json.dumps({
                 "system_instruction": {"parts": [{"text": system_prompt}]},
                 "contents": [
-                    *[{"role": turn.role, "parts": [{"text": turn.content}]} for turn in (history or [])],
+                    *[{"role": "model" if turn.role == "assistant" else "user", "parts": [{"text": turn.content}]} for turn in (history or [])],
                     {"role": "user", "parts": [{"text": message}]}
                 ],
                 "generationConfig": {"temperature": 0.6, "maxOutputTokens": 220}
