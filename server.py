@@ -302,10 +302,12 @@ def generate_reply(agent, message, mode):
 
 
 @app.post("/api/chat")
-def chat(payload: Chat, request: Request):\n    user_id = session_user(request)
+def chat(payload: Chat, request: Request):
+    user_id = session_user(request)
     conn = db()
     agent = conn.execute(
-        "SELECT business_name,agent_name,greeting,instructions FROM agents WHERE user_id=?",\n        (user_id,)
+        "SELECT business_name,agent_name,greeting,instructions FROM agents WHERE user_id=?",
+        (user_id,)
     ).fetchone()
     reply, ai_status = generate_reply(agent, payload.message, payload.mode)
     transcript = f"Caller: {payload.message}\nAgent: {reply}"
@@ -320,7 +322,8 @@ def chat(payload: Chat, request: Request):\n    user_id = session_user(request)
 
 
 @app.post("/api/speak")
-def speak(payload: Speech, request: Request):\n    user_id = session_user(request)
+def speak(payload: Speech, request: Request):
+    user_id = session_user(request)
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
         raise HTTPException(status_code=503, detail="Gemini API key is not configured.")
@@ -373,7 +376,8 @@ def speak(payload: Speech, request: Request):\n    user_id = session_user(reques
 
 
 @app.get("/api/calls")
-def calls(request: Request):\n    user_id = session_user(request)
+def calls(request: Request):
+    user_id = session_user(request)
     conn = db()
     rows = conn.execute(
         "SELECT id,mode,transcript,created_at FROM calls WHERE user_id=? ORDER BY id DESC LIMIT 50", (user_id,)
