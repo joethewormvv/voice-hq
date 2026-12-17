@@ -21,6 +21,7 @@ button:disabled{opacity:.6}
 #reply{white-space:pre-wrap;background:#0d1528;padding:14px;border-radius:10px;min-height:45px;line-height:1.5}
 .status{font-size:13px;margin-top:8px}.health{margin-top:14px;padding:11px 14px;border-radius:10px;background:#0d1528;border:1px solid #3a4968;color:#cbd5e1;font-size:13px}.health strong{color:#fff}
 .call{white-space:pre-wrap;border-top:1px solid #293653;padding:12px 0;line-height:1.45}
+.lead{border-top:1px solid #293653;padding:12px 0;line-height:1.45}.lead strong{display:block;margin-bottom:4px}
 </style>
 </head>
 <body>
@@ -95,6 +96,25 @@ button:disabled{opacity:.6}
 </div>
 
 <div style="display:flex;justify-content:flex-end"><button onclick="signOut()">Sign out</button></div>
+<section class="card" style="margin-top:16px">
+<h2>Capture a customer lead</h2>
+<p class="muted">Save a caller's details and what they need so the business can follow up. Add at least a phone number or email.</p>
+<div class="grid">
+<div>
+<label>Customer name</label><input id="leadName" maxlength="120" placeholder="Customer name">
+<label>Callback phone</label><input id="leadPhone" type="tel" maxlength="40" placeholder="Phone number">
+<label>Email</label><input id="leadEmail" type="email" maxlength="254" placeholder="name@example.com">
+</div>
+<div>
+<label>What does the customer need?</label><textarea id="leadRequest" maxlength="2000" placeholder="Appointment request, quote, question, service needed…"></textarea>
+<label>Best time or next step</label><input id="leadFollowUp" maxlength="500" placeholder="Tomorrow afternoon, call after 3pm…">
+<button id="saveLeadButton" onclick="saveLead()">Save customer lead</button>
+<p id="leadMessage" class="muted" role="status"></p>
+</div>
+</div>
+<h3>Saved leads</h3>
+<div id="leads" class="muted">No leads yet.</div>
+</section>
 <section class="card" style="margin-top:16px">
 <h2>Recent test calls</h2>
 <div id="calls" class="muted">No calls yet.</div>
@@ -289,6 +309,52 @@ async function speak(){
     status.textContent=ok?'Spoken using your device voice. No paid voice service used.':'This browser does not support spoken playback.';
   }finally{button.disabled=false;}
 }
+async function saveLead(){
+  const button=document.getElementById('saveLeadButton');
+  const message=document.getElementById('leadMessage');
+  const requestField=document.getElementById('leadRequest');
+  if(!requestField.value.trim()){
+    requestField.value=conversationHistory.filter(turn=>turn.role==='user').map(turn=>turn.content).join(' | ');
+  }
+  const lead={
+    name:document.getElementById('leadName').value.trim(),
+    phone:document.getElementById('leadPhone').value.trim(),
+    email:document.getElementById('leadEmail').value.trim(),
+    request:requestField.value.trim(),
+    follow_up:document.getElementById('leadFollowUp').value.trim()
+  };
+  button.disabled=true;
+  message.textContent='Saving lead…';
+  try{
+    const response=await fetch('/api/leads',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(lead)});
+    const data=await response.json();
+    if(!response.ok) throw new Error(data.detail || 'Could not save lead.');
+    message.textContent='Lead saved. Your business can follow up.';
+    ['leadName','leadPhone','leadEmail','leadRequest','leadFollowUp'].forEach(id=>document.getElementById(id).value='');
+    await loadLeads();
+  }catch(error){message.textContent=error.message;}
+  finally{button.disabled=false;}
+}
+async function loadLeads(){
+  try{
+    const response=await fetch('/api/leads');
+    if(!response.ok) return;
+    const records=await response.json();
+    const container=document.getElementById('leads');
+    container.replaceChildren();
+    if(!records.length){container.textContent='No leads yet.';return;}
+    records.forEach(lead=>{
+      const item=document.createElement('div');
+      item.className='lead';
+      const heading=document.createElement('strong');
+      heading.textContent=lead.name+' · '+lead.status;
+      const details=document.createElement('div');
+      details.textContent=[lead.phone,lead.email].filter(Boolean).join(' · ')+' — '+lead.request+(lead.follow_up?' · Follow up: '+lead.follow_up:'');
+      item.append(heading,details);
+      container.appendChild(item);
+    });
+  }catch(error){}
+}
 async function refresh(){
   try{
     const response=await fetch('/api/calls');
@@ -342,6 +408,7 @@ async function initAuth(){
     document.getElementById('authPanel').style.display='none';
     document.getElementById('dashboard').style.display='block';
     await load();
+    await loadLeads();
     await checkHealth();
   }catch(error){
     document.getElementById('authPanel').style.display='block';
