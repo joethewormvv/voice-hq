@@ -5,14 +5,13 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 BASE = Path(__file__).parent
 DB = Path(os.getenv("VOICE_HQ_DB", str(BASE / "voice_hq.db")))
-
 app = FastAPI(title="Voice HQ")
 
 
@@ -57,7 +56,12 @@ class Chat(BaseModel):
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "service": "Voice HQ", "ai_configured": bool(os.getenv("OPENAI_API_KEY"))}
+    return {
+        "ok": True,
+        "service": "Voice HQ",
+        "ai_configured": bool(os.getenv("GEMINI_API_KEY") or os.getenv("OPENAI_API_KEY")),
+        "ai_provider": "gemini" if os.getenv("GEMINI_API_KEY") else ("openai" if os.getenv("OPENAI_API_KEY") else None)
+    }
 
 
 @app.get("/api/agent")
@@ -86,14 +90,6 @@ def save_agent(agent: Agent):
 
 
 def generate_reply(agent, message, mode):
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
-        return (
-            "AI is not connected yet. Add an OPENAI_API_KEY in your Render "
-            "environment settings to enable live AI replies. Your test message "
-            "was saved."
-        ), "not_configured"
-
     business, name, greeting, instructions = agent
     system_prompt = (
         f"You are {name}, the voice assistant for {business}. "
@@ -104,31 +100,54 @@ def generate_reply(agent, message, mode):
         "refund, or other action is completed unless the system confirms it. "
         "If you do not know something, say so and offer to take a message."
     )
-    body = json.dumps({
-        "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": message}
-        ],
-        "temperature": 0.6,
-        "max_tokens": 220
-    }).encode()
-    req = urllib.request.Request(
-        "https://api.openai.com/v1/chat/completions",
-        data=body,
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {api_key}"
-        },
-        method="POST"
-    )
+
+    gemini_key = os.getenv("GEMINI_API_KEY")
+    openai_key = os.getenv("OPENAI_API_KEY")
     try:
-        with urllib.request.urlopen(req, timeout=25) as response:
-            result = json.loads(response.read().decode())
-        return result["choices"][0]["message"]["content"].strip(), "connected"
+        if gemini_key:
+            body = json.dumps({
+                "system_instruction": {"parts": [{"text": system_prompt}]},
+                "contents": [{"role": "user", "parts": [{"text": message}]}],
+                "generationConfig": {"temperature": 0.6, "maxOutputTokens": 220}
+            }).encode()
+            req = urllib.request.Request(
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
+                data=body,
+                headers={"Content-Type": "application/json", "x-goog-api-key": gemini_key},
+                method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=25) as response:
+                result = json.loads(response.read().decode())
+            reply = result["candidates"][0]["content"]["parts"][0]["text"].strip()
+            return reply, "connected"
+
+        if openai_key:
+            body = json.dumps({
+                "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": message}
+                ],
+                "temperature": 0.6,
+                "max_tokens": 220
+            }).encode()
+            req = urllib.request.Request(
+                "https://api.openai.com/v1/chat/completions",
+                data=body,
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {openai_key}"},
+                method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=25) as response:
+                result = json.loads(response.read().decode())
+            return result["choices"][0]["message"]["content"].strip(), "connected"
+
+        return (
+            "AI isn't connected yet. A free Gemini API key can be added as GEMINI_API_KEY in Render Environment. Your test message was saved.",
+            "not_configured"
+        )
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode(errors="replace")[:500]
-        return f"AI provider error ({exc.code}). Check the API key, billing, and model settings in Render. {detail}", "provider_error"
+        detail = exc.read().decode(errors="replace")[:400]
+        return f"AI provider error ({exc.code}). Check the provider key and free-tier quota. {detail}", "provider_error"
     except Exception:
         return "I couldn't reach the AI service just now. Please try again.", "connection_error"
 
