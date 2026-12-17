@@ -36,9 +36,18 @@ button:disabled{opacity:.6}
 <h2>Agent setup</h2>
 <label>Business name</label><input id="business_name">
 <label>Agent name</label><input id="agent_name">
-<label>Device voice</label>
-<select id="voice"><option value="default">Default device voice</option></select>
-<p class="muted">Available voices depend on the phone or browser. This controls spoken test replies.</p>
+<label>AI voice</label>
+<select id="voice">
+<option value="Kore">Kore — confident, clear</option>
+<option value="Aoede">Aoede — light, friendly</option>
+<option value="Puck">Puck — upbeat, energetic</option>
+<option value="Charon">Charon — informative, calm</option>
+<option value="Leda">Leda — youthful, bright</option>
+<option value="Zephyr">Zephyr — bright, conversational</option>
+<option value="Sulafat">Sulafat — warm, gentle</option>
+<option value="Fenrir">Fenrir — lively, expressive</option>
+</select>
+<p class="muted">AI-generated speech powered by Gemini. Your selected voice is saved with this agent.</p>
 <label>Greeting</label><textarea id="greeting"></textarea>
 <label>Instructions</label><textarea id="instructions"></textarea>
 <button id="saveButton" onclick="save()">Save agent</button>
@@ -65,27 +74,7 @@ button:disabled{opacity:.6}
 </section>
 </main>
 <script>
-let availableVoices = [];
-function loadVoices(){
-  if(!('speechSynthesis' in window)) return;
-  availableVoices = speechSynthesis.getVoices();
-  const select = document.getElementById('voice');
-  const current = select.value;
-  select.innerHTML = '';
-  const fallback = document.createElement('option');
-  fallback.value = 'default'; fallback.textContent = 'Default device voice';
-  select.appendChild(fallback);
-  availableVoices.forEach(v=>{
-    const option=document.createElement('option');
-    option.value=v.name; option.textContent=v.name+' ('+v.lang+')';
-    select.appendChild(option);
-  });
-  if([...select.options].some(o=>o.value===current)) select.value=current;
-}
-if('speechSynthesis' in window){
-  loadVoices();
-  speechSynthesis.onvoiceschanged=loadVoices;
-}
+let currentAudio = null;
 
 async function load(){
   try{
@@ -136,17 +125,32 @@ async function send(){
     document.getElementById('aiStatus').textContent=e.message;
   }finally{button.disabled=false;}
 }
-function speak(){
-  const text=document.getElementById('reply').textContent;
-  if(!('speechSynthesis' in window) || !text.trim()) return;
-  speechSynthesis.cancel();
-  const utterance=new SpeechSynthesisUtterance(text);
-  const selected=document.getElementById('voice').value;
-  const voice=availableVoices.find(v=>v.name===selected);
-  if(voice) utterance.voice=voice;
-  utterance.rate=0.96;
-  utterance.pitch=1;
-  speechSynthesis.speak(utterance);
+async function speak(){
+  const text=document.getElementById('reply').textContent.trim();
+  if(!text || text==='Your response will appear here.' || text==='Thinking…') return;
+  const button=document.querySelector('button[onclick="speak()"]');
+  const status=document.getElementById('aiStatus');
+  button.disabled=true;
+  status.textContent='Creating natural AI voice…';
+  try{
+    const response=await fetch('/api/speak',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({text})
+    });
+    const data=await response.json();
+    if(!response.ok) throw new Error(data.detail || 'Voice generation failed');
+    const binary=atob(data.audio);
+    const bytes=new Uint8Array(binary.length);
+    for(let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
+    const blob=new Blob([bytes],{type:data.mime_type || 'audio/wav'});
+    if(currentAudio){currentAudio.pause();URL.revokeObjectURL(currentAudio.src);}
+    currentAudio=new Audio(URL.createObjectURL(blob));
+    await currentAudio.play();
+    status.textContent='Speaking with Gemini AI voice: '+data.voice;
+  }catch(e){
+    status.textContent='AI voice error: '+e.message;
+  }finally{button.disabled=false;}
 }
 async function refresh(){
   try{
