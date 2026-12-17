@@ -73,7 +73,7 @@ button:disabled{opacity:.6}
 <option value="Sulafat">Sulafat — warm, gentle</option>
 <option value="Fenrir">Fenrir — lively, expressive</option>
 </select>
-<p class="muted">Choose a voice installed on this device. Availability depends on your browser and phone.</p>
+<p class="muted">These are Gemini's built-in AI voices. Natural voice generation requires your existing Gemini API key and may use its available quota.</p>
 <label>Greeting</label><textarea id="greeting"></textarea>
 <label>Instructions</label><textarea id="instructions"></textarea>
 <button id="saveButton" onclick="save()">Save agent</button>
@@ -82,7 +82,7 @@ button:disabled{opacity:.6}
 
 <section class="card">
 <h2>Live voice test</h2>
-<p class="muted">Use your microphone to talk to your AI receptionist. Voice playback uses your device browser; no phone carrier is needed.</p>
+<p class="muted">Talk to your receptionist and hear Gemini's natural AI-generated voice when available. Browser speech is the free fallback; no phone carrier is needed.</p>
 <label>Call type</label>
 <select id="mode"><option value="inbound">Inbound simulation</option><option value="outbound">Outbound simulation</option></select>
 <label>Caller message</label>
@@ -131,20 +131,8 @@ let savedVoiceName = '';
 let conversationHistory = [];
 
 function populateBrowserVoices(){
-  const select=document.getElementById('voice');
-  if(!select || !('speechSynthesis' in window)) return;
-  const voices=window.speechSynthesis.getVoices().filter(v=>/^en/i.test(v.lang));
-  if(!voices.length) return;
-  const selected=savedVoiceName || select.value;
-  select.replaceChildren();
-  voices.forEach(v=>{
-    const option=document.createElement('option');
-    option.value=v.name;
-    option.textContent=v.name+' ('+v.lang+')';
-    select.appendChild(option);
-  });
-  if([...select.options].some(o=>o.value===selected)) select.value=selected;
-  browserVoice=voices.find(v=>v.name===select.value) || voices[0];
+  // Keep the Gemini prebuilt voice choices in the selector.
+  // Browser voices are only used as a fallback and must not overwrite Gemini voice IDs.
 }
 function chooseBrowserVoice(){
   if(!('speechSynthesis' in window)) return null;
@@ -161,8 +149,7 @@ function browserSpeak(text){
     window.speechSynthesis.cancel();
     const utterance=new SpeechSynthesisUtterance(text);
     utterance.rate=0.96; utterance.pitch=1.0;
-    const selectedName=document.getElementById('voice').value;
-    const selectedVoice=window.speechSynthesis.getVoices().find(v=>v.name===selectedName) || browserVoice || chooseBrowserVoice();
+    const selectedVoice=browserVoice || chooseBrowserVoice();
     if(selectedVoice) utterance.voice=selectedVoice;
     utterance.onend=()=>resolve(true);
     utterance.onerror=()=>resolve(false);
@@ -180,7 +167,7 @@ function setupRecognition(){
     document.getElementById('message').value=spoken;
     await send();
     if(handsFree){
-      await browserSpeak(document.getElementById('reply').textContent);
+      await speakResponse(document.getElementById('reply').textContent);
       if(handsFree) setTimeout(()=>{try{recognition.start();}catch(e){}},450);
     }
   };
@@ -297,17 +284,42 @@ async function send(){
     document.getElementById('aiStatus').textContent=e.message;
   }finally{button.disabled=false;}
 }
+async function speakResponse(text){
+  const status=document.getElementById('aiStatus');
+  try{
+    status.textContent='Generating natural Gemini voice…';
+    const response=await fetch('/api/speak',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({text})
+    });
+    const data=await response.json();
+    if(!response.ok) throw new Error(data.detail || 'Gemini voice generation failed.');
+    if(!data.audio) throw new Error('The voice service returned no audio.');
+    const audio=new Audio('data:'+(data.mime_type || 'audio/wav')+';base64,'+data.audio);
+    currentAudio=audio;
+    await new Promise((resolve,reject)=>{
+      audio.onended=resolve;
+      audio.onerror=()=>reject(new Error('Audio playback failed.'));
+      audio.play().catch(reject);
+    });
+    status.textContent='Natural Gemini voice played ('+(data.voice || 'selected voice')+').';
+    return true;
+  }catch(error){
+    status.textContent='Gemini voice unavailable: '+error.message+' Browser voice fallback is being used.';
+    const ok=await browserSpeak(text);
+    if(ok) status.textContent='Played with your device voice as a fallback.';
+    else status.textContent+=' This browser does not support spoken playback.';
+    return ok;
+  }
+}
 async function speak(){
   const text=document.getElementById('reply').textContent.trim();
   if(!text || text==='Your response will appear here.' || text==='Thinking…') return;
   const button=document.querySelector('button[onclick="speak()"]');
-  const status=document.getElementById('aiStatus');
   button.disabled=true;
-  status.textContent='Speaking with your device voice (free)…';
-  try{
-    const ok=await browserSpeak(text);
-    status.textContent=ok?'Spoken using your device voice. No paid voice service used.':'This browser does not support spoken playback.';
-  }finally{button.disabled=false;}
+  try{await speakResponse(text);}
+  finally{button.disabled=false;}
 }
 async function saveLead(){
   const button=document.getElementById('saveLeadButton');
