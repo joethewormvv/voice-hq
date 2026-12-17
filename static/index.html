@@ -48,7 +48,7 @@ button:disabled{opacity:.6}
 <option value="Sulafat">Sulafat — warm, gentle</option>
 <option value="Fenrir">Fenrir — lively, expressive</option>
 </select>
-<p class="muted">AI-generated speech powered by Gemini. Your selected voice is saved with this agent.</p>
+<p class="muted">Choose a voice installed on this device. Availability depends on your browser and phone.</p>
 <label>Greeting</label><textarea id="greeting"></textarea>
 <label>Instructions</label><textarea id="instructions"></textarea>
 <button id="saveButton" onclick="save()">Save agent</button>
@@ -81,17 +81,32 @@ let recognition = null;
 let listening = false;
 let handsFree = false;
 let browserVoice = null;
+let savedVoiceName = '';
 
+function populateBrowserVoices(){
+  const select=document.getElementById('voice');
+  if(!select || !('speechSynthesis' in window)) return;
+  const voices=window.speechSynthesis.getVoices().filter(v=>/^en/i.test(v.lang));
+  if(!voices.length) return;
+  const selected=savedVoiceName || select.value;
+  select.replaceChildren();
+  voices.forEach(v=>{
+    const option=document.createElement('option');
+    option.value=v.name;
+    option.textContent=v.name+' ('+v.lang+')';
+    select.appendChild(option);
+  });
+  if([...select.options].some(o=>o.value===selected)) select.value=selected;
+  browserVoice=voices.find(v=>v.name===select.value) || voices[0];
+}
 function chooseBrowserVoice(){
   if(!('speechSynthesis' in window)) return null;
   const voices=window.speechSynthesis.getVoices();
-  return voices.find(v=>/en-US/i.test(v.lang) && /natural|neural|premium/i.test(v.name))
-    || voices.find(v=>/en-US/i.test(v.lang))
-    || voices.find(v=>/^en/i.test(v.lang)) || null;
+  return voices.find(v=>/en-US/i.test(v.lang)) || voices.find(v=>/^en/i.test(v.lang)) || null;
 }
 if('speechSynthesis' in window){
   browserVoice=chooseBrowserVoice();
-  window.speechSynthesis.onvoiceschanged=()=>{browserVoice=chooseBrowserVoice();};
+  window.speechSynthesis.onvoiceschanged=()=>{populateBrowserVoices();};
 }
 function browserSpeak(text){
   return new Promise(resolve=>{
@@ -99,7 +114,9 @@ function browserSpeak(text){
     window.speechSynthesis.cancel();
     const utterance=new SpeechSynthesisUtterance(text);
     utterance.rate=0.96; utterance.pitch=1.0;
-    if(browserVoice) utterance.voice=browserVoice;
+    const selectedName=document.getElementById('voice').value;
+    const selectedVoice=window.speechSynthesis.getVoices().find(v=>v.name===selectedName) || browserVoice || chooseBrowserVoice();
+    if(selectedVoice) utterance.voice=selectedVoice;
     utterance.onend=()=>resolve(true);
     utterance.onerror=()=>resolve(false);
     window.speechSynthesis.speak(utterance);
@@ -157,7 +174,7 @@ async function checkHealth(){
     const data=await response.json();
     if(data.ai_configured){
       const provider=(data.ai_provider||'AI').toUpperCase();
-      el.innerHTML='<strong>AI key detected:</strong> '+provider+' · Chat testing is ready'+(provider==='GEMINI'?' · Natural voice enabled':' · Add GEMINI_API_KEY for spoken replies');
+      el.innerHTML='<strong>AI key detected:</strong> '+provider+' · AI replies ready · Free browser voice playback';
     }else{
       el.innerHTML='<strong>AI key not detected.</strong> Add GEMINI_API_KEY in Render → Environment, then redeploy.';
     }
@@ -170,10 +187,12 @@ async function load(){
     const response=await fetch('/api/agent');
     if(!response.ok) throw new Error('settings request failed');
     const agent=await response.json();
-    if(agent.voice==='default' || !agent.voice) agent.voice='Kore';
-    for(const key of ['business_name','agent_name','voice','greeting','instructions']){
+    if(agent.voice==='default' || !agent.voice) agent.voice='';
+    savedVoiceName=agent.voice;
+    for(const key of ['business_name','agent_name','greeting','instructions']){
       document.getElementById(key).value=agent[key] ?? '';
     }
+    populateBrowserVoices();
     refresh();
   }catch(e){
     document.getElementById('saved').textContent='Could not load settings. Refresh and try again.';
