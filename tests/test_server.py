@@ -48,8 +48,13 @@ class VoiceHQTests(unittest.TestCase):
                     self.assertEqual(server.list_leads(request), [])
 
     def test_lead_requires_a_follow_up_contact(self):
-        with self.assertRaises(Exception):
-            server.Lead(name="Taylor", request="Needs a quote")
+        request = Request({"type": "http", "method": "POST", "path": "/", "headers": [], "query_string": b""})
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(server, "DB", Path(directory) / "voice_hq_test.db"):
+                with patch.object(server, "session_user", return_value=11):
+                    with self.assertRaises(HTTPException) as raised:
+                        server.create_lead(server.Lead(name="Taylor", request="Needs a quote"), request)
+                    self.assertEqual(raised.exception.status_code, 400)
 
     @patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}, clear=False)
     @patch("server.urllib.request.urlopen", return_value=FakeResponse())
