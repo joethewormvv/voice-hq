@@ -1,35 +1,34 @@
-
-from fastapi import FastAPI
-from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
-from pydantic import BaseModel
-from pathlib import Path
-import sqlite3
 import json
+import os
+import sqlite3
+import urllib.error
 import urllib.request
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 BASE = Path(__file__).parent
-DB = BASE / "voice_hq.db"
+DB = Path(os.getenv("VOICE_HQ_DB", str(BASE / "voice_hq.db")))
 
 app = FastAPI(title="Voice HQ")
+
 
 def db():
     conn = sqlite3.connect(DB)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS agent (
             id INTEGER PRIMARY KEY CHECK (id=1),
-            business_name TEXT,
-            agent_name TEXT,
-            voice TEXT,
-            greeting TEXT,
-            instructions TEXT
+            business_name TEXT, agent_name TEXT, voice TEXT,
+            greeting TEXT, instructions TEXT
         )
     """)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS calls (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            mode TEXT,
-            transcript TEXT,
+            mode TEXT, transcript TEXT,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
     """)
@@ -42,20 +41,24 @@ def db():
     conn.commit()
     return conn
 
+
 class Agent(BaseModel):
-    business_name: str = "My Business"
-    agent_name: str = "Alex"
-    voice: str = "default"
-    greeting: str = "Thanks for calling!"
-    instructions: str = "Be friendly and helpful."
+    business_name: str = Field(default="My Business", max_length=120)
+    agent_name: str = Field(default="Alex", max_length=80)
+    voice: str = Field(default="default", max_length=120)
+    greeting: str = Field(default="Thanks for calling!", max_length=1000)
+    instructions: str = Field(default="Be friendly and helpful.", max_length=4000)
+
 
 class Chat(BaseModel):
-    message: str
-    mode: str = "inbound"
+    message: str = Field(min_length=1, max_length=4000)
+    mode: str = Field(default="inbound", pattern="^(inbound|outbound)$")
+
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "service": "Voice HQ"}
+    return {"ok": True, "service": "Voice HQ", "ai_configured": bool(os.getenv("OPENAI_API_KEY"))}
+
 
 @app.get("/api/agent")
 def get_agent():
@@ -65,8 +68,9 @@ def get_agent():
     ).fetchone()
     conn.close()
     return dict(zip(
-        ["business_name","agent_name","voice","greeting","instructions"], row
+        ["business_name", "agent_name", "voice", "greeting", "instructions"], row
     ))
+
 
 @app.post("/api/agent")
 def save_agent(agent: Agent):
@@ -80,46 +84,71 @@ def save_agent(agent: Agent):
     conn.close()
     return {"saved": True}
 
+
+def generate_reply(agent, message, mode):
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        return (
+            "AI is not connected yet. Add an OPENAI_API_KEY in your Render "
+            "environment settings to enable live AI replies. Your test message "
+            "was saved."
+        ), "not_configured"
+
+    business, name, greeting, instructions = agent
+    system_prompt = (
+        f"You are {name}, the voice assistant for {business}. "
+        f"Call direction: {mode}. Your opening greeting is: {greeting} "
+        f"Business instructions: {instructions} "
+        "Speak naturally and concisely, as in a real phone conversation. "
+        "Ask one question at a time. Never claim an appointment, purchase, "
+        "refund, or other action is completed unless the system confirms it. "
+        "If you do not know something, say so and offer to take a message."
+    )
+    body = json.dumps({
+        "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": message}
+        ],
+        "temperature": 0.6,
+        "max_tokens": 220
+    }).encode()
+    req = urllib.request.Request(
+        "https://api.openai.com/v1/chat/completions",
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}"
+        },
+        method="POST"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=25) as response:
+            result = json.loads(response.read().decode())
+        return result["choices"][0]["message"]["content"].strip(), "connected"
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode(errors="replace")[:500]
+        return f"AI provider error ({exc.code}). Check the API key, billing, and model settings in Render. {detail}", "provider_error"
+    except Exception:
+        return "I couldn't reach the AI service just now. Please try again.", "connection_error"
+
+
 @app.post("/api/chat")
 def chat(payload: Chat):
     conn = db()
-    row = conn.execute(
-        "SELECT agent_name,instructions FROM agent WHERE id=1"
+    agent = conn.execute(
+        "SELECT business_name,agent_name,greeting,instructions FROM agent WHERE id=1"
     ).fetchone()
-    agent_name, instructions = row
-
-    prompt = (
-        f"You are {agent_name}, a business phone assistant. "
-        f"Instructions: {instructions}\nCaller: {payload.message}"
-    )
-
-    answer = (
-        "Thanks for reaching out. I can take a message "
-        "and have the business follow up."
-    )
-
-    try:
-        req = urllib.request.Request(
-            "http://127.0.0.1:11434/api/chat",
-            data=json.dumps({
-                "model": "llama3.2:3b",
-                "messages": [{"role": "user", "content": prompt}],
-                "stream": False
-            }).encode(),
-            headers={"Content-Type": "application/json"}
-        )
-        with urllib.request.urlopen(req, timeout=2) as response:
-            answer = json.loads(response.read().decode())["message"]["content"]
-    except Exception:
-        pass
-
+    reply, ai_status = generate_reply(agent, payload.message, payload.mode)
+    transcript = f"Caller: {payload.message}\nAgent: {reply}"
     conn.execute(
         "INSERT INTO calls (mode,transcript) VALUES (?,?)",
-        (payload.mode, payload.message)
+        (payload.mode, transcript)
     )
     conn.commit()
     conn.close()
-    return {"reply": answer}
+    return {"reply": reply, "ai_status": ai_status}
+
 
 @app.get("/api/calls")
 def calls():
@@ -129,12 +158,14 @@ def calls():
     ).fetchall()
     conn.close()
     return [
-        {"id":r[0],"mode":r[1],"transcript":r[2],"created_at":r[3]}
+        {"id": r[0], "mode": r[1], "transcript": r[2], "created_at": r[3]}
         for r in rows
     ]
+
 
 @app.get("/")
 def home():
     return FileResponse(BASE / "static" / "index.html")
+
 
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
