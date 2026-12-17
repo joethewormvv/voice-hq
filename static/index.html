@@ -1,0 +1,129 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice HQ</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b1020;color:#f4f6ff;font-family:Arial,sans-serif}
+main{max-width:900px;margin:auto;padding:22px}
+.hero{padding:25px;border-radius:20px;background:linear-gradient(130deg,#172554,#312e81)}
+h1{font-size:34px;margin:0 0 8px}
+.muted{color:#b9c3df}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-top:16px}
+.card{background:#151d33;border:1px solid #293653;border-radius:16px;padding:18px}
+label{display:block;margin:12px 0 5px;color:#cbd5e1}
+input,textarea,select{width:100%;padding:12px;border-radius:10px;border:1px solid #3a4968;background:#0d1528;color:white}
+textarea{min-height:85px}
+button{border:0;border-radius:10px;padding:12px 16px;background:#858bff;color:#080d20;font-weight:bold;margin-top:12px}
+#reply{white-space:pre-wrap;background:#0d1528;padding:14px;border-radius:10px;min-height:45px}
+</style>
+</head>
+<body>
+<main>
+<section class="hero">
+<h1>Voice HQ</h1>
+<div class="muted">Your business voice-agent control room</div>
+<p class="muted">Configure your assistant and test a simulated conversation.</p>
+</section>
+
+<div class="grid">
+<section class="card">
+<h2>Agent setup</h2>
+<label>Business name</label>
+<input id="business_name">
+<label>Agent name</label>
+<input id="agent_name">
+<label>Device voice</label>
+<select id="voice">
+<option value="default">Default device voice</option>
+<option value="female">Female (if available)</option>
+<option value="male">Male (if available)</option>
+</select>
+<label>Greeting</label>
+<textarea id="greeting"></textarea>
+<label>Instructions</label>
+<textarea id="instructions"></textarea>
+<button onclick="save()">Save agent</button>
+<p id="saved" class="muted"></p>
+</section>
+
+<section class="card">
+<h2>Call simulator</h2>
+<label>Call type</label>
+<select id="mode">
+<option value="inbound">Inbound simulation</option>
+<option value="outbound">Outbound simulation</option>
+</select>
+<label>Caller message</label>
+<textarea id="message" placeholder="Hi, I'd like to book an appointment..."></textarea>
+<button onclick="send()">Test conversation</button>
+<h3>Agent response</h3>
+<div id="reply">Your response will appear here.</div>
+<button onclick="speak()">Speak response</button>
+</section>
+</div>
+
+<section class="card" style="margin-top:16px">
+<h2>Recent test calls</h2>
+<div id="calls" class="muted">No calls yet.</div>
+</section>
+</main>
+
+<script>
+async function load(){
+try{
+let a=await(await fetch('/api/agent')).json();
+for(let k in a)document.getElementById(k).value=a[k];
+refresh();
+}catch(e){
+document.getElementById('saved').textContent='Could not load settings.';
+}
+}
+
+async function save(){
+let a={};
+['business_name','agent_name','voice','greeting','instructions'].forEach(k=>a[k]=document.getElementById(k).value);
+let r=await fetch('/api/agent',{
+method:'POST',
+headers:{'Content-Type':'application/json'},
+body:JSON.stringify(a)
+});
+document.getElementById('saved').textContent=r.ok?'Saved!':'Save failed.';
+}
+
+async function send(){
+let message=document.getElementById('message').value;
+if(!message.trim())return;
+let mode=document.getElementById('mode').value;
+let r=await fetch('/api/chat',{
+method:'POST',
+headers:{'Content-Type':'application/json'},
+body:JSON.stringify({message,mode})
+});
+let data=await r.json();
+document.getElementById('reply').textContent=data.reply;
+refresh();
+}
+
+function speak(){
+let t=document.getElementById('reply').textContent;
+if('speechSynthesis' in window){
+let u=new SpeechSynthesisUtterance(t);
+speechSynthesis.speak(u);
+}
+}
+
+async function refresh(){
+let r=await fetch('/api/calls');
+let a=await r.json();
+document.getElementById('calls').innerHTML=a.length?
+a.map(x=>`<p><b>${x.mode}</b> — ${x.transcript}</p>`).join(''):
+'No calls yet.';
+}
+load();
+</script>
+</body>
+</html>
