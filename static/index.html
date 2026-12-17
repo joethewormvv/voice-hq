@@ -86,7 +86,7 @@ button:disabled{opacity:.6}
 <select id="mode"><option value="inbound">Inbound simulation</option><option value="outbound">Outbound simulation</option></select>
 <label>Caller message</label>
 <textarea id="message" placeholder="Hi, I'd like to book an appointment..."></textarea>
-<div style="display:flex;gap:8px;flex-wrap:wrap"><button id="sendButton" onclick="send()">Send message</button><button id="micButton" onclick="toggleMic()">🎙 Talk to agent</button><button id="autoButton" onclick="toggleAuto()">Hands-free: Off</button></div>
+<div style="display:flex;gap:8px;flex-wrap:wrap"><button id="sendButton" onclick="send()">Send message</button><button id="micButton" onclick="toggleMic()">🎙 Talk to agent</button><button id="autoButton" onclick="toggleAuto()">Hands-free: Off</button><button id="newChatButton" onclick="newConversation()">New conversation</button></div>
 <h3>Agent response</h3>
 <div id="reply" aria-live="polite">Your response will appear here.</div>
 <p id="aiStatus" class="status muted">AI connection status will appear here.</p>
@@ -108,6 +108,7 @@ let listening = false;
 let handsFree = false;
 let browserVoice = null;
 let savedVoiceName = '';
+let conversationHistory = [];
 
 function populateBrowserVoices(){
   const select=document.getElementById('voice');
@@ -257,9 +258,11 @@ async function send(){
   button.disabled=true;
   document.getElementById('reply').textContent='Thinking…';
   try{
-    const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message,mode:document.getElementById('mode').value})});
+    const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message,mode:document.getElementById('mode').value,history:conversationHistory.slice(-10)})});
     const data=await response.json();
     if(!response.ok) throw new Error(data.detail || 'Request failed');
+    conversationHistory.push({role:'user',content:message},{role:'assistant',content:data.reply});
+    conversationHistory=conversationHistory.slice(-12);
     document.getElementById('reply').textContent=data.reply;
     const status={
       connected:'Live AI connected',
@@ -319,8 +322,15 @@ async function authenticate(action){
     await initAuth();
   }catch(error){message.textContent=error.message;}
 }
+function newConversation(){
+  conversationHistory=[];
+  document.getElementById('message').value='';
+  document.getElementById('reply').textContent='New conversation started. Your receptionist is ready.';
+  document.getElementById('aiStatus').textContent='Conversation history cleared.';
+}
 async function signOut(){
   await fetch('/api/auth/logout',{method:'POST'});
+  conversationHistory=[];
   document.getElementById('dashboard').style.display='none';
   document.getElementById('authPanel').style.display='block';
   document.getElementById('authMessage').textContent='You are signed out.';
