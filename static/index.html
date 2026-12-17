@@ -125,9 +125,9 @@ async function send(){
     document.getElementById('reply').textContent=data.reply;
     const status={
       connected:'Live AI connected',
-      not_configured:'AI not connected — add OPENAI_API_KEY in Render environment settings',
-      provider_error:'AI provider rejected the request — check Render environment settings',
-      connection_error:'Could not reach the AI provider'
+      not_configured:'The server did not detect an AI key. Check GEMINI_API_KEY in Render.',
+      provider_error:'Gemini rejected the request. The response above contains the exact error.',
+      connection_error:'Voice HQ could not reach Gemini. Try again in a moment.'
     };
     document.getElementById('aiStatus').textContent=status[data.ai_status] || 'Reply generated';
     refresh();
