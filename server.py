@@ -50,6 +50,19 @@ def db():
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS leads (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            phone TEXT,
+            email TEXT,
+            request TEXT NOT NULL,
+            follow_up TEXT,
+            status TEXT NOT NULL DEFAULT 'new',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
     columns = [row["name"] for row in conn.execute("PRAGMA table_info(calls)")]
     if "user_id" not in columns:
         conn.execute("ALTER TABLE calls ADD COLUMN user_id INTEGER REFERENCES users(id)")
@@ -121,6 +134,14 @@ class Chat(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     mode: str = Field(default="inbound", pattern="^(inbound|outbound)$")
     history: list[ChatTurn] = Field(default_factory=list, max_length=12)
+
+
+class Lead(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    phone: str = Field(default="", max_length=40)
+    email: str = Field(default="", max_length=254)
+    request: str = Field(min_length=1, max_length=2000)
+    follow_up: str = Field(default="", max_length=500)
 
 
 class Speech(BaseModel):
@@ -242,7 +263,7 @@ def generate_reply(agent, message, mode, history=None):
         f"Call direction: {mode}. Your opening greeting is: {greeting} "
         f"Business instructions: {instructions} "
         "Speak naturally and concisely, as in a real phone conversation. "
-        "Ask one question at a time. Never claim an appointment, purchase, "
+        "Ask one question at a time. For genuine customer inquiries, politely collect their name and a callback phone number or email, plus a concise description of what they need and the best follow-up time. Do not pressure callers who decline. Never claim an appointment, purchase, "
         "refund, or other action is completed unless the system confirms it. "
         "If you do not know something, say so and offer to take a message."
     )
@@ -384,6 +405,52 @@ def speak(payload: Speech, request: Request):
         raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Voice generation failed: {type(exc).__name__}")
+
+
+@app.post("/api/leads")
+def create_lead(payload: Lead, request: Request):
+    user_id = session_user(request)
+    name = payload.name.strip()
+    phone = payload.phone.strip()
+    email = payload.email.strip().lower()
+    request_text = payload.request.strip()
+    follow_up = payload.follow_up.strip()
+    if not name or not request_text:
+        raise HTTPException(status_code=400, detail="Name and customer request are required.")
+    digits = "".join(character for character in phone if character.isdigit())
+    if phone and len(digits) < 7:
+        raise HTTPException(status_code=400, detail="Enter a valid callback phone number.")
+    if email and ("@" not in email or "." not in email.rsplit("@", 1)[-1]):
+        raise HTTPException(status_code=400, detail="Enter a valid email address.")
+    if not phone and not email:
+        raise HTTPException(status_code=400, detail="Add a phone number or email so the business can follow up.")
+    conn = db()
+    cur = conn.execute(
+        "INSERT INTO leads (user_id,name,phone,email,request,follow_up) VALUES (?,?,?,?,?,?)",
+        (user_id, name, phone, email, request_text, follow_up)
+    )
+    lead_id = cur.lastrowid
+    conn.commit()
+    conn.close()
+    return {"saved": True, "id": lead_id}
+
+
+@app.get("/api/leads")
+def list_leads(request: Request):
+    user_id = session_user(request)
+    conn = db()
+    rows = conn.execute(
+        "SELECT id,name,phone,email,request,follow_up,status,created_at FROM leads WHERE user_id=? ORDER BY id DESC LIMIT 100",
+        (user_id,)
+    ).fetchall()
+    conn.close()
+    return [
+        {"id": row["id"], "name": row["name"], "phone": row["phone"],
+         "email": row["email"], "request": row["request"],
+         "follow_up": row["follow_up"], "status": row["status"],
+         "created_at": row["created_at"]}
+        for row in rows
+    ]
 
 
 @app.get("/api/calls")
