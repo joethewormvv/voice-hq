@@ -35,6 +35,17 @@ button:disabled{opacity:.6}
 <div class="grid">
 <section class="card">
 <h2>Agent setup</h2>
+<label>Business type</label>
+<select id="business_type" onchange="applyBusinessPreset()">
+<option value="">Choose a business type…</option>
+<option value="general">General business</option>
+<option value="salon">Salon / barber</option>
+<option value="home">Home services</option>
+<option value="restaurant">Restaurant / cafe</option>
+<option value="realestate">Real estate</option>
+<option value="auto">Auto repair</option>
+</select>
+<p class="muted">Choose a template to give your receptionist a useful starting point. You can edit everything below.</p>
 <label>Business name</label><input id="business_name">
 <label>Agent name</label><input id="agent_name">
 <label>AI voice</label>
@@ -166,6 +177,21 @@ function toggleAuto(){
   }
 }
 
+function applyBusinessPreset(){
+  const presets={
+    general:{greeting:'Thanks for contacting us! How can I help you today?',instructions:'Be a friendly, professional receptionist. Understand what the customer needs, answer using only known business information, collect their name and best callback number when useful, and offer to take a message. Never invent prices, availability, or completed actions.'},
+    salon:{greeting:'Thanks for calling the salon! Are you looking to book an appointment or ask a question?',instructions:'You are a helpful salon receptionist. Ask which service the customer wants, their preferred stylist if any, and their preferred day and time. Collect their name and callback number. Do not claim an appointment is booked; explain that the request needs confirmation.'},
+    home:{greeting:'Thanks for calling! What home service can we help you with today?',instructions:'You are a helpful home-services receptionist. Ask what work is needed, the service address or general area, whether the issue is urgent, and the customer’s preferred appointment window. Collect their name and callback number. Do not quote an unapproved price or promise a dispatch.'},
+    restaurant:{greeting:'Thanks for calling! Are you looking to make a reservation, place an order, or ask about our menu?',instructions:'You are a friendly restaurant receptionist. Clarify whether the customer wants a reservation, takeout information, menu details, or general help. For reservation requests, collect date, time, party size, name, and callback number. Never claim a reservation or order is confirmed unless the system confirms it.'},
+    realestate:{greeting:'Thanks for calling! Are you calling about a property, buying, selling, or renting?',instructions:'You are a professional real-estate office receptionist. Ask whether the caller is buying, selling, renting, or asking about a specific property. Collect their name, callback number, preferred contact time, and basic needs. Do not provide legal, lending, or guaranteed investment advice, and do not promise property availability.'},
+    auto:{greeting:'Thanks for calling the shop! How can we help with your vehicle today?',instructions:'You are a helpful auto-repair receptionist. Ask for the vehicle year, make and model, the symptoms or requested service, and whether the vehicle is drivable. Collect the caller’s name and callback number. Do not diagnose definitively, quote unapproved prices, or promise a repair completion time.'}
+  };
+  const preset=presets[document.getElementById('business_type').value];
+  if(!preset) return;
+  document.getElementById('greeting').value=preset.greeting;
+  document.getElementById('instructions').value=preset.instructions;
+  document.getElementById('saved').textContent='Template loaded. Review it, then tap Save agent.';
+}
 async function checkHealth(){
   const el=document.getElementById('serviceStatus');
   try{
