@@ -102,6 +102,7 @@ def generate_reply(agent, message, mode):
     )
 
     gemini_key = os.getenv("GEMINI_API_KEY")
+    gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     openai_key = os.getenv("OPENAI_API_KEY")
     try:
         if gemini_key:
@@ -111,14 +112,23 @@ def generate_reply(agent, message, mode):
                 "generationConfig": {"temperature": 0.6, "maxOutputTokens": 220}
             }).encode()
             req = urllib.request.Request(
-                "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
+                f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent",
                 data=body,
                 headers={"Content-Type": "application/json", "x-goog-api-key": gemini_key},
                 method="POST"
             )
             with urllib.request.urlopen(req, timeout=25) as response:
                 result = json.loads(response.read().decode())
-            reply = result["candidates"][0]["content"]["parts"][0]["text"].strip()
+            candidates = result.get("candidates") or []
+            if not candidates:
+                feedback = result.get("promptFeedback", {})
+                reason = feedback.get("blockReason", "No response candidate returned")
+                return f"Gemini did not return a reply: {reason}. Check the prompt or model access.", "provider_error"
+            parts = candidates[0].get("content", {}).get("parts", [])
+            reply = " ".join(part.get("text", "") for part in parts if part.get("text")).strip()
+            if not reply:
+                reason = candidates[0].get("finishReason", "empty response")
+                return f"Gemini returned no text ({reason}). Please try a shorter message.", "provider_error"
             return reply, "connected"
 
         if openai_key:
@@ -146,10 +156,10 @@ def generate_reply(agent, message, mode):
             "not_configured"
         )
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode(errors="replace")[:400]
-        return f"AI provider error ({exc.code}). Check the provider key and free-tier quota. {detail}", "provider_error"
-    except Exception:
-        return "I couldn't reach the AI service just now. Please try again.", "connection_error"
+        detail = exc.read().decode(errors="replace")[:700]
+        return f"AI provider error ({exc.code}). Check model access, API key permissions, and free-tier quota. {detail}", "provider_error"
+    except Exception as exc:
+        return f"AI connection error: {type(exc).__name__}. Please try again.", "connection_error"
 
 
 @app.post("/api/chat")
