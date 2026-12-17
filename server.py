@@ -10,6 +10,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from typing import Literal
 
 BASE = Path(__file__).parent
 DB = Path(os.getenv("VOICE_HQ_DB", str(BASE / "voice_hq.db")))
@@ -111,9 +112,15 @@ class Agent(BaseModel):
     instructions: str = Field(default="Be friendly and helpful.", max_length=4000)
 
 
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4000)
+
+
 class Chat(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     mode: str = Field(default="inbound", pattern="^(inbound|outbound)$")
+    history: list[ChatTurn] = Field(default_factory=list, max_length=12)
 
 
 class Speech(BaseModel):
@@ -228,7 +235,7 @@ def save_agent(agent: Agent, request: Request):
     return {"saved": True}
 
 
-def generate_reply(agent, message, mode):
+def generate_reply(agent, message, mode, history=None):
     business, name, greeting, instructions = agent
     system_prompt = (
         f"You are {name}, the voice assistant for {business}. "
@@ -247,7 +254,10 @@ def generate_reply(agent, message, mode):
         if gemini_key:
             body = json.dumps({
                 "system_instruction": {"parts": [{"text": system_prompt}]},
-                "contents": [{"role": "user", "parts": [{"text": message}]}],
+                "contents": [
+                    *[{"role": turn.role, "parts": [{"text": turn.content}]} for turn in (history or [])],
+                    {"role": "user", "parts": [{"text": message}]}
+                ],
                 "generationConfig": {"temperature": 0.6, "maxOutputTokens": 220}
             }).encode()
             req = urllib.request.Request(
@@ -275,6 +285,7 @@ def generate_reply(agent, message, mode):
                 "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
                 "messages": [
                     {"role": "system", "content": system_prompt},
+                    *[{"role": turn.role, "content": turn.content} for turn in (history or [])],
                     {"role": "user", "content": message}
                 ],
                 "temperature": 0.6,
@@ -309,7 +320,7 @@ def chat(payload: Chat, request: Request):
         "SELECT business_name,agent_name,greeting,instructions FROM agents WHERE user_id=?",
         (user_id,)
     ).fetchone()
-    reply, ai_status = generate_reply(agent, payload.message, payload.mode)
+    reply, ai_status = generate_reply(agent, payload.message, payload.mode, payload.history)
     transcript = f"Caller: {payload.message}\nAgent: {reply}"
     conn.execute(
         "INSERT INTO calls (user_id,mode,transcript) VALUES (?,?,?)",
