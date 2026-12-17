@@ -65,7 +65,10 @@ def health():
         "ok": True,
         "service": "Voice HQ",
         "ai_configured": bool(os.getenv("GEMINI_API_KEY") or os.getenv("OPENAI_API_KEY")),
-        "ai_provider": "gemini" if os.getenv("GEMINI_API_KEY") else ("openai" if os.getenv("OPENAI_API_KEY") else None)
+        "ai_provider": "gemini" if os.getenv("GEMINI_API_KEY") else ("openai" if os.getenv("OPENAI_API_KEY") else None),
+        "browser_voice_available": True,
+        "phone_calls_configured": False,
+        "phone_calls_note": "Browser voice testing works without a phone carrier. Real public phone numbers require a carrier."
     }
 
 
