@@ -1,6 +1,10 @@
 import json
 import os
+import tempfile
 import unittest
+from pathlib import Path
+
+from fastapi import HTTPException, Request
 from unittest.mock import patch
 
 import server
@@ -28,6 +32,24 @@ class VoiceHQTests(unittest.TestCase):
         self.assertNotEqual(first, second)
         self.assertTrue(server.verify_password("a-strong-test-password", first))
         self.assertFalse(server.verify_password("wrong-password", first))
+
+    def test_leads_are_saved_and_isolated_by_business(self):
+        request = Request({"type": "http", "method": "POST", "path": "/", "headers": [], "query_string": b""})
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(server, "DB", Path(directory) / "voice_hq_test.db"):
+                with patch.object(server, "session_user", return_value=11):
+                    saved = server.create_lead(
+                        server.Lead(name="Taylor", phone="555-123-4567", request="Needs a roof repair quote"),
+                        request,
+                    )
+                    self.assertTrue(saved["saved"])
+                    self.assertEqual(len(server.list_leads(request)), 1)
+                with patch.object(server, "session_user", return_value=22):
+                    self.assertEqual(server.list_leads(request), [])
+
+    def test_lead_requires_a_follow_up_contact(self):
+        with self.assertRaises(Exception):
+            server.Lead(name="Taylor", request="Needs a quote")
 
     @patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}, clear=False)
     @patch("server.urllib.request.urlopen", return_value=FakeResponse())
