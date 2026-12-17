@@ -198,20 +198,17 @@ def speak(payload: Speech):
     if voice == "default":
         voice = "Kore"
 
-    model = os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-lite-tts")
+    model = os.getenv("GEMINI_TTS_MODEL", "gemini-2.5-flash-preview-tts")
     body = json.dumps({
         "contents": [{
             "role": "user",
             "parts": [{
-                "text": payload.text,
-                "speechMetadata": {
-                    "style": "Natural, warm, friendly human conversation. Clear pronunciation, relaxed moderate pace, and natural pauses. Sound helpful and confident, not like a robotic announcement."
-                }
+                "text": "Speak naturally, warmly, and conversationally, with a relaxed moderate pace and natural pauses. Do not sound like a robotic announcement. " + payload.text
             }]
         }],
         "generationConfig": {
             "responseModalities": ["AUDIO"],
-            "speechConfig": {"voiceConfig": {"voice": voice}}
+            "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}
         }
     }).encode()
     req = urllib.request.Request(
