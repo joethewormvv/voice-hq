@@ -29,22 +29,30 @@ Never commit API keys to this repository or paste them into chat. If no key is c
 
 ## Phone service status
 
-The current zero-cost setup supports browser voice and the website receptionist widget. These use a browser microphone and speaker; they do **not** provide a public telephone number or connect to ordinary mobile/landline networks.
+Voice HQ is configured for **inbound phone calls only** through Vapi and **outbound SMS follow-ups only** through Telnyx. Outbound phone calls are not part of the user-facing phone workflow.
 
-A Plivo integration is present in the backend for a future paid-carrier deployment. It is inactive unless `PLIVO_AUTH_ID`, `PLIVO_AUTH_TOKEN`, and a voice-enabled number are configured. Phone numbers and call minutes are carrier services and may incur charges. Voice HQ does not activate a paid phone service automatically.
+### Vapi inbound calls
 
-Vapi currently offers one US inbound number without a saved payment method, but that number is inbound-only and call/model usage consumes prepaid credits. It is not integrated into this repository. See [Vapi free-number documentation](https://docs.vapi.ai/free-telephony) and [Vapi pricing](https://vapi.ai/pricing). Do not describe this as permanently free calling.
+- Voice HQ exposes POST /api/vapi/server as the Vapi Server URL.
+- Save the Vapi-managed US number in the signed-in business workspace using the Phone service panel.
+- In Vapi, create one free US Vapi number. Leave its Assistant unassigned, then set the number's Server URL to the URL shown in Voice HQ.
+- Vapi sends an assistant-request; Voice HQ returns a transient assistant built from the business profile, greeting, services, FAQs, and instructions.
+- The current default phone voice is Vapi Elliot V2, with Google Gemini 2.5 Flash as the model and Deepgram Nova 3 as the transcriber.
+- Vapi's number can be provisioned without a payment method, but call minutes and AI usage are billable. A free number does not mean free calls.
+- Optional webhook authentication: set VAPI_WEBHOOK_TOKEN in Render and configure the matching Bearer Token credential on the Vapi Server URL.
 
-The existing Plivo endpoints are:
+### Telnyx outbound SMS
 
-- `POST /api/phone/outbound` starts an outbound call for the signed-in business.
-- `POST /api/phone/inbound` is the inbound Plivo answer webhook.
-- `GET /api/phone/answer` supplies call instructions for outbound calls.
-- `POST /api/phone/input` receives Plivo speech recognition and sends the transcript to the business's Gemini/OpenAI agent.
-- `GET /api/phone/status` reports provider credentials and the saved business number.
-- Plivo V3 webhook signatures are verified before call instructions or caller speech are processed.
+Set these Render environment variables:
 
-These endpoints are not active in the current $0 deployment. A production PSTN launch still needs a chosen carrier, a provisioned number, usage budget, call consent/recording controls, carrier event callbacks, monitoring, and load/security testing.
+- TELNYX_API_KEY — Telnyx API key.
+- TELNYX_FROM_NUMBER — an SMS-enabled Telnyx number in E.164 format.
+
+Voice HQ exposes GET /api/sms/status and authenticated POST /api/sms/send. Sending requires an explicit consent_confirmed value and the UI requires the operator to confirm the customer's opt-in. Outbound messages append STOP opt-out wording when it is not already present. US business messaging may require A2P 10DLC registration or toll-free verification; complete the applicable carrier registration before sending production traffic. Number rental, SMS usage, and carrier fees are paid services.
+
+### Legacy Plivo code
+
+Older Plivo call endpoints remain in the backend for compatibility but are not exposed in the current phone UI. They are not part of the Vapi + Telnyx configuration above. Do not configure Plivo for this setup.
 
 ## Install Voice HQ on Android
 
