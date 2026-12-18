@@ -38,7 +38,7 @@ def db():
     conn.execute("""
         CREATE TABLE IF NOT EXISTS agents (
             user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-            business_name TEXT, agent_name TEXT, voice TEXT,
+            business_name TEXT, agent_name TEXT, voice TEXT, voice_style TEXT DEFAULT 'Warm, natural, confident American receptionist; relaxed conversational pace and clear pronunciation.',
             greeting TEXT, instructions TEXT,
             business_type TEXT DEFAULT '', website TEXT DEFAULT '',
             address TEXT DEFAULT '', service_area TEXT DEFAULT '',
@@ -47,9 +47,18 @@ def db():
         )
     """)
     agent_columns = [row["name"] for row in conn.execute("PRAGMA table_info(agents)")]
-    for column in ("business_type", "website", "address", "service_area", "business_hours", "services", "faqs"):
+    for column, definition in (
+        ("business_type", "TEXT DEFAULT ''"),
+        ("website", "TEXT DEFAULT ''"),
+        ("address", "TEXT DEFAULT ''"),
+        ("service_area", "TEXT DEFAULT ''"),
+        ("business_hours", "TEXT DEFAULT ''"),
+        ("services", "TEXT DEFAULT ''"),
+        ("faqs", "TEXT DEFAULT ''"),
+        ("voice_style", "TEXT DEFAULT 'Warm, natural, confident American receptionist; relaxed conversational pace and clear pronunciation.'")
+    ):
         if column not in agent_columns:
-            conn.execute(f"ALTER TABLE agents ADD COLUMN {column} TEXT DEFAULT ''")
+            conn.execute(f"ALTER TABLE agents ADD COLUMN {column} {definition}")
     conn.execute("""
         CREATE TABLE IF NOT EXISTS calls (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -140,7 +149,8 @@ class Account(BaseModel):
 class Agent(BaseModel):
     business_name: str = Field(default="My Business", max_length=120)
     agent_name: str = Field(default="Alex", max_length=80)
-    voice: str = Field(default="default", max_length=120)
+    voice: str = Field(default="Kore", max_length=120)
+    voice_style: str = Field(default="Warm, natural, confident American receptionist; relaxed conversational pace and clear pronunciation.", max_length=400)
     greeting: str = Field(default="Thanks for calling!", max_length=1000)
     instructions: str = Field(default="Be friendly and helpful.", max_length=4000)
     business_type: str = Field(default="", max_length=120)
@@ -411,11 +421,11 @@ def get_agent(request: Request):
     user_id = session_user(request)
     conn = db()
     row = conn.execute(
-        "SELECT business_name,agent_name,voice,greeting,instructions,business_type,website,address,service_area,business_hours,services,faqs FROM agents WHERE user_id=?",
+        "SELECT business_name,agent_name,voice,voice_style,greeting,instructions,business_type,website,address,service_area,business_hours,services,faqs FROM agents WHERE user_id=?",
         (user_id,)
     ).fetchone()
     conn.close()
-    return dict(zip(["business_name", "agent_name", "voice", "greeting", "instructions", "business_type", "website", "address", "service_area", "business_hours", "services", "faqs"], row))
+    return dict(zip(["business_name", "agent_name", "voice", "voice_style", "greeting", "instructions", "business_type", "website", "address", "service_area", "business_hours", "services", "faqs"], row))
 
 
 @app.post("/api/agent")
@@ -423,10 +433,10 @@ def save_agent(agent: Agent, request: Request):
     user_id = session_user(request)
     conn = db()
     conn.execute("""
-        UPDATE agents SET business_name=?,agent_name=?,voice=?,
+        UPDATE agents SET business_name=?,agent_name=?,voice=?,voice_style=?,
         greeting=?,instructions=?,business_type=?,website=?,address=?,
         service_area=?,business_hours=?,services=?,faqs=? WHERE user_id=?
-    """, (agent.business_name, agent.agent_name, agent.voice,
+    """, (agent.business_name, agent.agent_name, agent.voice, agent.voice_style,
           agent.greeting, agent.instructions, agent.business_type, agent.website,
           agent.address, agent.service_area, agent.business_hours, agent.services,
           agent.faqs, user_id))
@@ -551,9 +561,10 @@ def speak(payload: Speech, request: Request):
         raise HTTPException(status_code=503, detail="Gemini API key is not configured.")
 
     conn = db()
-    row = conn.execute("SELECT voice FROM agents WHERE user_id=?", (user_id,)).fetchone()
+    row = conn.execute("SELECT voice,voice_style FROM agents WHERE user_id=?", (user_id,)).fetchone()
     conn.close()
-    voice = (row[0] if row else "Kore") or "Kore"
+    voice = (row["voice"] if row else "Kore") or "Kore"
+    voice_style = (row["voice_style"] if row else "") or "Warm, natural, confident American receptionist; relaxed conversational pace and clear pronunciation."
     if voice == "default":
         voice = "Kore"
 
@@ -568,10 +579,7 @@ def speak(payload: Speech, request: Request):
                 "annotations": [{
                     "type": "speech_metadata",
                     "style": (
-                        "Warm, natural American business receptionist. "
-                        "Conversational and confident, relaxed moderate pace, "
-                        "natural pauses and expressive intonation, clear pronunciation. "
-                        "Sound human and helpful, never robotic or overly cheerful."
+                        voice_style
                     )
                 }]
             }]
