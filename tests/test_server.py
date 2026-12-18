@@ -100,7 +100,7 @@ class VoiceHQTests(unittest.TestCase):
         self.assertEqual(outgoing.full_url, "https://generativelanguage.googleapis.com/v1beta/interactions")
         self.assertEqual(outgoing.get_header("X-goog-api-key"), "test-key")
         payload = json.loads(outgoing.data.decode())
-        self.assertEqual(payload["model"], "gemini-3.8-flash-lite-tts")
+        self.assertEqual(payload["model"], "gemini-3.8-flash-tts")
         self.assertEqual(payload["response_format"], {"type": "audio"})
         self.assertEqual(payload["generation_config"]["speech_config"], [{"voice": "Kore"}])
         spoken = payload["input"][0]["content"][0]
