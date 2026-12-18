@@ -46,7 +46,7 @@ class SpeechEndpointTests(unittest.TestCase):
         server.DB = self.original_db
         self.temp_dir.cleanup()
 
-    def test_gemini_interactions_audio_is_returned_as_original_wav(self):
+    def test_gemini_generate_content_audio_is_returned_as_original_wav(self):
         pcm = bytes([0, 0]) * 2400
         wav_buffer = BytesIO()
         with wave.open(wav_buffer, "wb") as wav_file:
@@ -55,12 +55,15 @@ class SpeechEndpointTests(unittest.TestCase):
             wav_file.setframerate(24000)
             wav_file.writeframes(pcm)
         provider_payload = {
-            "steps": [{
-                "type": "model_output",
-                "content": [{
-                    "type": "audio",
-                    "data": base64.b64encode(wav_buffer.getvalue()).decode("ascii")
-                }]
+            "candidates": [{
+                "content": {
+                    "parts": [{
+                        "inlineData": {
+                            "mimeType": "audio/wav",
+                            "data": base64.b64encode(wav_buffer.getvalue()).decode("ascii")
+                        }
+                    }]
+                }
             }]
         }
         captured = {}
@@ -79,18 +82,14 @@ class SpeechEndpointTests(unittest.TestCase):
                     result = server.speak(server.Speech(text="Hello there."), Mock())
 
         request_body = json.loads(captured["request"].data.decode())
-        self.assertEqual(captured["request"].full_url, "https://generativelanguage.googleapis.com/v1beta/interactions")
-        self.assertEqual(request_body["model"], "gemini-3.8-flash-lite-tts")
-        self.assertEqual(request_body["input"][0]["content"][0]["text"], "Hello there.")
         self.assertEqual(
-            request_body["input"][0]["content"][0]["annotations"][0]["type"],
-            "speech_metadata"
+            captured["request"].full_url,
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent"
         )
-        self.assertEqual(
-            request_body["input"][0]["content"][0]["annotations"][0]["style"],
-            "warm, natural, friendly business receptionist; clear pronunciation, relaxed moderate pace, natural pauses, confident and helpful delivery"
-        )
-        voice = request_body["generation_config"]["speech_config"][0]["voice"]
+        self.assertEqual(captured["request"].get_header("X-goog-api-key"), "test-key")
+        self.assertEqual(request_body["contents"][0]["parts"][0]["text"], "Hello there.")
+        self.assertIn("not robotic", request_body["contents"][0]["parts"][0]["speechMetadata"]["style"])
+        voice = request_body["generationConfig"]["speechConfig"]["voiceConfig"]["voice"]
         self.assertEqual(voice, "Kore")
         self.assertEqual(captured["timeout"], 45)
         self.assertEqual(result["mime_type"], "audio/wav")
@@ -102,6 +101,7 @@ class SpeechEndpointTests(unittest.TestCase):
             self.assertEqual(audio.getsampwidth(), 2)
             self.assertEqual(audio.getframerate(), 24000)
             self.assertEqual(audio.readframes(audio.getnframes()), pcm)
+
 
 
 if __name__ == "__main__":
