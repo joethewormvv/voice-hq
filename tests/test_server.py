@@ -165,6 +165,42 @@ class VoiceHQTests(unittest.TestCase):
         self.assertEqual(result["phone_number"], "")
 
 
+    def test_plivo_signature_validation_accepts_signed_webhook(self):
+        import base64
+        import hashlib
+        import hmac
+        nonce = "unit-test-nonce"
+        url = "https://voice-hq-1.onrender.com/api/phone/inbound?source=test"
+        body = b"To=%2B12135551234&CallUUID=call-123"
+        params = [("To", "+12135551234"), ("CallUUID", "call-123")]
+        signed = url + "." + "".join(key + value for key, value in sorted(params, key=lambda pair: pair[0])) + "." + nonce
+        signature = base64.b64encode(hmac.new(b"test-token", signed.encode(), hashlib.sha256).digest()).decode()
+        request = Request({
+            "type": "http", "method": "POST", "scheme": "https",
+            "server": ("voice-hq-1.onrender.com", 443),
+            "path": "/api/phone/inbound", "raw_path": b"/api/phone/inbound",
+            "query_string": b"source=test",
+            "headers": [
+                (b"host", b"voice-hq-1.onrender.com"),
+                (b"x-plivo-signature-v3-nonce", nonce.encode()),
+                (b"x-plivo-signature-v3", signature.encode())
+            ]
+        })
+        with patch.dict(os.environ, {"PLIVO_AUTH_TOKEN": "test-token"}, clear=False):
+            self.assertTrue(server.plivo_signature_valid(request, body))
+
+    def test_plivo_signature_validation_rejects_unsigned_webhook(self):
+        request = Request({
+            "type": "http", "method": "POST", "scheme": "https",
+            "server": ("voice-hq-1.onrender.com", 443),
+            "path": "/api/phone/inbound", "raw_path": b"/api/phone/inbound",
+            "query_string": b"",
+            "headers": [(b"host", b"voice-hq-1.onrender.com")]
+        })
+        with patch.dict(os.environ, {"PLIVO_AUTH_TOKEN": "test-token"}, clear=False):
+            self.assertFalse(server.plivo_signature_valid(request, b"To=%2B12135551234"))
+
+
 
 if __name__ == "__main__":
     unittest.main()
