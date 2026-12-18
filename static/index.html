@@ -61,6 +61,12 @@ button:disabled{opacity:.6}
 </select>
 <p class="muted">Choose a template to give your receptionist a useful starting point. You can edit everything below.</p>
 <label>Business name</label><input id="business_name">
+<label>Website</label><input id="website" type="url" placeholder="https://yourbusiness.com">
+<label>Business address</label><input id="address" placeholder="Street, city, state (optional)">
+<label>Service area</label><input id="service_area" placeholder="Cities, regions, or remote service">
+<label>Business hours</label><textarea id="business_hours" placeholder="Mon–Fri 9am–5pm; Sat by appointment"></textarea>
+<label>Services and approved pricing</label><textarea id="services" placeholder="List services, descriptions, and prices you approve the agent to share"></textarea>
+<label>Frequently asked questions and approved answers</label><textarea id="faqs" placeholder="Q: Do you offer same-day service? A: ..."></textarea>
 <label>Agent name</label><input id="agent_name">
 <label>AI voice</label>
 <select id="voice">
@@ -242,8 +248,9 @@ async function load(){
     const agent=await response.json();
     if(agent.voice==='default' || !agent.voice) agent.voice='';
     savedVoiceName=agent.voice;
-    for(const key of ['business_name','agent_name','greeting','instructions']){
-      document.getElementById(key).value=agent[key] ?? '';
+    for(const key of ['business_name','agent_name','greeting','instructions','business_type','website','address','service_area','business_hours','services','faqs']){
+      const field=document.getElementById(key);
+      if(field) field.value=agent[key] ?? '';
     }
     populateBrowserVoices();
     refresh();
@@ -255,7 +262,7 @@ async function save(){
   const button=document.getElementById('saveButton');
   button.disabled=true;
   const agent={};
-  ['business_name','agent_name','voice','greeting','instructions'].forEach(k=>agent[k]=document.getElementById(k).value);
+  ['business_name','agent_name','voice','greeting','instructions','business_type','website','address','service_area','business_hours','services','faqs'].forEach(k=>agent[k]=document.getElementById(k).value);
   try{
     const response=await fetch('/api/agent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(agent)});
     document.getElementById('saved').textContent=response.ok?'Agent settings saved.':'Save failed. Please try again.';
