@@ -216,10 +216,6 @@ class LeadStatus(BaseModel):
     status: Literal["new", "contacted", "qualified", "closed", "lost"]
 
 
-class PhoneCall(BaseModel):
-    to: str = Field(min_length=7, max_length=40)
-
-
 class SMSMessage(BaseModel):
     to: str = Field(min_length=7, max_length=40)
     message: str = Field(min_length=1, max_length=1200)
@@ -600,46 +596,6 @@ def sms_send(payload: SMSMessage, request: Request):
     conn.commit()
     conn.close()
     return {"sent": True, "message_id": message_id, "message": "Text accepted by Telnyx."}
-
-
-@app.post("/api/phone/outbound")
-def phone_outbound(payload: PhoneCall, request: Request):
-    user_id = session_user(request)
-    auth_id, auth_token = plivo_env()
-    conn = db()
-    row = conn.execute("SELECT phone_number FROM agents WHERE user_id=?", (user_id,)).fetchone()
-    conn.close()
-    caller = (row["phone_number"] or "") if row else ""
-    if not caller:
-        raise HTTPException(status_code=400, detail="Save your Plivo phone number in Phone Settings first.")
-    destination = payload.to.strip()
-    if not destination.startswith("+") or not destination[1:].isdigit():
-        raise HTTPException(status_code=400, detail="Enter the destination in international format, e.g. +12135551234.")
-    base = phone_public_base(request)
-    body = json.dumps({
-        "from": caller,
-        "to": destination,
-        "answer_url": f"{base}/api/phone/answer?user_id={user_id}",
-        "answer_method": "GET"
-    }).encode()
-    req = urllib.request.Request(
-        f"https://api.plivo.com/v1/Account/{auth_id}/Call/",
-        data=body,
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": "Basic " + __import__("base64").b64encode(f"{auth_id}:{auth_token}".encode()).decode()
-        },
-        method="POST"
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=20) as response:
-            result = json.loads(response.read().decode())
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode(errors="replace")[:500]
-        raise HTTPException(status_code=502, detail="Plivo could not start the call: " + detail)
-    except urllib.error.URLError:
-        raise HTTPException(status_code=502, detail="Could not reach Plivo.")
-    return {"started": True, "request_uuid": result.get("request_uuid"), "message": "Outbound call requested."}
 
 
 def phone_agent_for_user(user_id):
