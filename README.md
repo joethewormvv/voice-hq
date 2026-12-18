@@ -41,6 +41,8 @@ uvicorn server:app --host 0.0.0.0 --port 10000
 
 The hosting platform should set the port as appropriate for its environment.
 
+For Render, mount a persistent disk at `/var/data`. Voice HQ automatically selects `/var/data/voice_hq.db` when that mount exists. Without a persistent disk, it falls back to the application filesystem, which may be cleared during a redeploy or restart. You can override the database location with `VOICE_HQ_DB`. The `/api/health` endpoint reports whether storage is writable and whether the app detected the Render persistent-disk path.
+
 
 ## Business onboarding and customer management
 
