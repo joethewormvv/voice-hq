@@ -557,33 +557,29 @@ def speak(payload: Speech, request: Request):
     if voice == "default":
         voice = "Kore"
 
-    # Use Gemini's documented generateContent TTS endpoint. It returns a
-    # complete WAV file, which the browser can play without transcoding.
+    # Use the documented Gemini 3.8 Interactions API. The transcript stays
+    # verbatim; delivery guidance belongs in a speech_metadata annotation.
     model = os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-lite-tts")
-    # Gemini 3.8 TTS expects delivery guidance in the text prompt and
-    # the selected prebuilt voice under prebuiltVoiceConfig.voiceName.
-    spoken_prompt = (
-        "Read the following words as a warm, natural, friendly business receptionist. "
-        "Use clear pronunciation, a relaxed moderate pace, natural pauses, and confident helpful delivery. "
-        "Do not add words or commentary.\n\n"
-        + payload.text
-    )
     body = json.dumps({
-        "contents": [{
-            "role": "user",
-            "parts": [{"text": spoken_prompt}]
+        "model": model,
+        "input": [{
+            "type": "user_input",
+            "content": [{
+                "type": "text",
+                "text": payload.text,
+                "annotations": [{
+                    "type": "speech_metadata",
+                    "style": "warm, natural, friendly business receptionist; clear pronunciation, relaxed moderate pace, natural pauses, confident and helpful delivery"
+                }]
+            }]
         }],
-        "generationConfig": {
-            "responseModalities": ["AUDIO"],
-            "speechConfig": {
-                "voiceConfig": {
-                    "prebuiltVoiceConfig": {"voiceName": voice}
-                }
-            }
+        "response_format": {"type": "audio"},
+        "generation_config": {
+            "speech_config": [{"voice": voice}]
         }
     }).encode()
     req = urllib.request.Request(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/interactions",
         data=body,
         headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
         method="POST"
@@ -592,21 +588,21 @@ def speak(payload: Speech, request: Request):
         with urllib.request.urlopen(req, timeout=45) as response:
             result = json.loads(response.read().decode())
 
-        candidates = result.get("candidates") or []
-        parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
-        for part in parts:
-            inline = part.get("inlineData") or part.get("inline_data") or {}
-            audio_data = inline.get("data")
-            if audio_data:
-                # Gemini 3.8 TTS returns a complete WAV container. Pass it
-                # through unchanged; wrapping WAV bytes as PCM corrupts playback.
-                return {
-                    "audio": audio_data,
-                    "mime_type": inline.get("mimeType") or inline.get("mime_type") or "audio/wav",
-                    "voice": voice
-                }
-        feedback = result.get("promptFeedback", {})
-        reason = feedback.get("blockReason") or "No audio returned by the TTS model."
+        output_blocks = [
+            block
+            for step in result.get("steps", [])
+            if step.get("type") == "model_output"
+            for block in step.get("content", [])
+            if block.get("type") == "audio" and block.get("data")
+        ]
+        if output_blocks:
+            # Unary Gemini 3.8 TTS returns a complete WAV file; pass it through.
+            return {
+                "audio": output_blocks[-1]["data"],
+                "mime_type": "audio/wav",
+                "voice": voice
+            }
+        reason = result.get("error", {}).get("message") or "No audio returned by the TTS model."
         raise HTTPException(status_code=502, detail=f"Gemini TTS returned no audio: {reason}")
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode(errors="replace")[:700]
