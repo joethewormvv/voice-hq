@@ -292,7 +292,6 @@ async function send(speakReply=false){
     conversationHistory.push({role:'user',content:message},{role:'assistant',content:data.reply});
     conversationHistory=conversationHistory.slice(-12);
     document.getElementById('reply').textContent=data.reply;
-    if(speakReply) await speakResponse(data.reply);
     const status={
       connected:'Live AI connected',
       not_configured:'The server did not detect an AI key. Check GEMINI_API_KEY in Render.',
@@ -301,6 +300,7 @@ async function send(speakReply=false){
     };
     document.getElementById('aiStatus').textContent=status[data.ai_status] || 'Reply generated';
     refresh();
+    if(speakReply) await speakResponse(data.reply);
   }catch(e){
     document.getElementById('reply').textContent='Could not complete the test. Please try again.';
     document.getElementById('aiStatus').textContent=e.message;
