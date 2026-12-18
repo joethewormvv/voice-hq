@@ -39,9 +39,17 @@ def db():
         CREATE TABLE IF NOT EXISTS agents (
             user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
             business_name TEXT, agent_name TEXT, voice TEXT,
-            greeting TEXT, instructions TEXT
+            greeting TEXT, instructions TEXT,
+            business_type TEXT DEFAULT '', website TEXT DEFAULT '',
+            address TEXT DEFAULT '', service_area TEXT DEFAULT '',
+            business_hours TEXT DEFAULT '', services TEXT DEFAULT '',
+            faqs TEXT DEFAULT ''
         )
     """)
+    agent_columns = [row["name"] for row in conn.execute("PRAGMA table_info(agents)")]
+    for column in ("business_type", "website", "address", "service_area", "business_hours", "services", "faqs"):
+        if column not in agent_columns:
+            conn.execute(f"ALTER TABLE agents ADD COLUMN {column} TEXT DEFAULT ''")
     conn.execute("""
         CREATE TABLE IF NOT EXISTS calls (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -123,6 +131,13 @@ class Agent(BaseModel):
     voice: str = Field(default="default", max_length=120)
     greeting: str = Field(default="Thanks for calling!", max_length=1000)
     instructions: str = Field(default="Be friendly and helpful.", max_length=4000)
+    business_type: str = Field(default="", max_length=120)
+    website: str = Field(default="", max_length=300)
+    address: str = Field(default="", max_length=300)
+    service_area: str = Field(default="", max_length=300)
+    business_hours: str = Field(default="", max_length=1000)
+    services: str = Field(default="", max_length=3000)
+    faqs: str = Field(default="", max_length=4000)
 
 
 class ChatTurn(BaseModel):
@@ -181,7 +196,10 @@ def register(payload: Account, response: Response):
         values = tuple(legacy)
     else:
         values = ("My Business", "Alex", "default", "Thanks for calling! How can I help?", "Be friendly, helpful, and concise.")
-    conn.execute("INSERT INTO agents VALUES (?,?,?,?,?,?)", (user_id, *values))
+    conn.execute(
+        "INSERT INTO agents (user_id,business_name,agent_name,voice,greeting,instructions) VALUES (?,?,?,?,?,?)",
+        (user_id, *values)
+    )
     conn.execute("UPDATE calls SET user_id=? WHERE user_id IS NULL", (user_id,))
     token = __import__("secrets").token_urlsafe(32)
     conn.execute("INSERT INTO sessions VALUES (?,?,?)",
@@ -238,11 +256,11 @@ def get_agent(request: Request):
     user_id = session_user(request)
     conn = db()
     row = conn.execute(
-        "SELECT business_name,agent_name,voice,greeting,instructions FROM agents WHERE user_id=?",
+        "SELECT business_name,agent_name,voice,greeting,instructions,business_type,website,address,service_area,business_hours,services,faqs FROM agents WHERE user_id=?",
         (user_id,)
     ).fetchone()
     conn.close()
-    return dict(zip(["business_name", "agent_name", "voice", "greeting", "instructions"], row))
+    return dict(zip(["business_name", "agent_name", "voice", "greeting", "instructions", "business_type", "website", "address", "service_area", "business_hours", "services", "faqs"], row))
 
 
 @app.post("/api/agent")
@@ -251,20 +269,29 @@ def save_agent(agent: Agent, request: Request):
     conn = db()
     conn.execute("""
         UPDATE agents SET business_name=?,agent_name=?,voice=?,
-        greeting=?,instructions=? WHERE user_id=?
+        greeting=?,instructions=?,business_type=?,website=?,address=?,
+        service_area=?,business_hours=?,services=?,faqs=? WHERE user_id=?
     """, (agent.business_name, agent.agent_name, agent.voice,
-          agent.greeting, agent.instructions, user_id))
+          agent.greeting, agent.instructions, agent.business_type, agent.website,
+          agent.address, agent.service_area, agent.business_hours, agent.services,
+          agent.faqs, user_id))
     conn.commit()
     conn.close()
     return {"saved": True}
 
 
 def generate_reply(agent, message, mode, history=None):
-    business, name, greeting, instructions = agent
+    business, name, greeting, instructions, business_type, website, address, service_area, business_hours, services, faqs = agent
+    business_context = (
+        f"Business type: {business_type}. Website: {website}. Address: {address}. "
+        f"Service area: {service_area}. Business hours: {business_hours}. "
+        f"Services and pricing approved by the business: {services}. "
+        f"Frequently asked questions and approved answers: {faqs}. "
+    )
     system_prompt = (
         f"You are {name}, the voice assistant for {business}. "
         f"Call direction: {mode}. Your opening greeting is: {greeting} "
-        f"Business instructions: {instructions} "
+        f"Business instructions: {instructions} " + business_context
         "Speak naturally and concisely, as in a real phone conversation. "
         "Ask one question at a time. For genuine customer inquiries, politely collect their name and a callback phone number or email, plus a concise description of what they need and the best follow-up time. Do not pressure callers who decline. Never claim an appointment, purchase, "
         "refund, or other action is completed unless the system confirms it. "
