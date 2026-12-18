@@ -122,10 +122,27 @@ button:disabled{opacity:.6}
 
 <div style="display:flex;justify-content:flex-end"><button onclick="signOut()">Sign out</button></div>
 <section class="card" style="margin-top:16px" id="phonePanel">
-<h2>Phone service</h2>
-<div class="health"><strong>Status:</strong> Public phone calling is not connected.</div>
-<p class="muted">The $0 Voice HQ setup supports live browser voice and the website receptionist widget. These let customers speak with the agent through a browser, but they do not create a public telephone number or call ordinary phone lines.</p>
-<p class="muted">Inbound and outbound phone-network calling needs a carrier and usage credits. No carrier has been activated, and this app will not start a paid phone service automatically.</p>
+<h2>Inbound phone calls — Vapi</h2>
+<p class="muted">Use a Vapi-managed US number for incoming calls only. Create the free Vapi number in Vapi, leave its Assistant field unassigned, and set its Server URL to the address below. Voice HQ will load this business's receptionist instructions for each call.</p>
+<p class="muted" id="vapiStatus">Checking Vapi setup…</p>
+<label>Your Vapi phone number (E.164)</label><input id="vapiPhoneNumber" type="tel" placeholder="+12135551234">
+<label>Vapi Server URL</label><input id="vapiServerUrl" readonly>
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+<button type="button" onclick="saveVapiNumber()">Save Vapi number</button>
+<button type="button" onclick="copyVapiWebhook()">Copy Server URL</button>
+</div>
+<p id="vapiMessage" class="muted" role="status"></p>
+<p class="muted">Vapi's number is free to provision, but connected calls and AI usage are billed by Vapi. This configuration does not place outbound calls.</p>
+</section>
+<section class="card" style="margin-top:16px" id="smsPanel">
+<h2>Outbound text follow-ups — Telnyx</h2>
+<p class="muted" id="smsStatus">Checking SMS connection…</p>
+<label>Customer mobile number (E.164)</label><input id="smsTo" type="tel" placeholder="+12135551234">
+<label>Follow-up message</label><textarea id="smsBody" maxlength="1200" placeholder="Hi, this is Alex from the business you called. Following up on your request…"></textarea>
+<label style="display:flex;gap:8px;align-items:flex-start"><input id="smsConsent" type="checkbox" style="width:auto;margin-top:3px"> I confirm this customer explicitly agreed to receive text messages from this business.</label>
+<button type="button" id="sendSmsButton" onclick="sendSms()">Send follow-up text</button>
+<p id="smsMessage" class="muted" role="status"></p>
+<p class="muted">Texts are sent only after you confirm the customer's opt-in. US business texting may require A2P 10DLC or toll-free verification. Messages include STOP opt-out wording. Telnyx number rental and carrier/message fees are not free.</p>
 </section>
 
 <section class="card" style="margin-top:16px">
@@ -493,47 +510,56 @@ async function refresh(){
     });
   }catch(e){}
 }
-async function loadPhoneStatus(){
-  const status=document.getElementById('phoneStatus');
-  const webhook=document.getElementById('inboundWebhook');
+async function loadVapiStatus(){
+  const status=document.getElementById('vapiStatus');
   try{
-    const response=await fetch('/api/phone/status',{cache:'no-store'});
+    const response=await fetch('/api/vapi/status',{cache:'no-store'});
     const data=await response.json();
-    if(!response.ok) throw new Error(data.detail || 'Could not load phone status.');
-    document.getElementById('phoneNumber').value=data.phone_number || '';
-    webhook.value=data.inbound_webhook || '';
-    status.innerHTML='<strong>Provider:</strong> Plivo · '+(data.configured?'API credentials connected':'API credentials not connected')+' · '+(data.phone_number?'Number saved':'No number saved');
-    if(!data.configured) status.textContent+=' — add PLIVO_AUTH_ID and PLIVO_AUTH_TOKEN in Render Environment.';
+    if(!response.ok) throw new Error(data.detail || 'Could not load Vapi setup.');
+    document.getElementById('vapiPhoneNumber').value=data.phone_number || '';
+    document.getElementById('vapiServerUrl').value=data.server_url || '';
+    status.textContent=data.ready?'Vapi number saved in Voice HQ. Confirm the Vapi number has this Server URL and no fixed Assistant ID.':'Not connected yet. Create the free inbound number in Vapi, then save it here.';
   }catch(error){status.textContent=error.message;}
 }
-async function savePhoneNumber(){
-  const button=document.getElementById('savePhoneButton');
-  const message=document.getElementById('phoneMessage');
-  button.disabled=true;
+async function saveVapiNumber(){
+  const message=document.getElementById('vapiMessage');
+  const number=document.getElementById('vapiPhoneNumber').value.trim();
   try{
-    const response=await fetch('/api/phone/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone_number:document.getElementById('phoneNumber').value.trim()})});
+    const response=await fetch('/api/vapi/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone_number:number})});
     const data=await response.json();
-    if(!response.ok) throw new Error(data.detail || 'Could not save phone number.');
-    message.textContent='Phone number saved. Set the inbound webhook in Plivo to receive calls.';
+    if(!response.ok) throw new Error(data.detail || 'Could not save Vapi number.');
+    message.textContent='Vapi number saved. Now set the Server URL in Vapi and leave Assistant unassigned.';
+    await loadVapiStatus();
   }catch(error){message.textContent=error.message;}
-  finally{button.disabled=false;}
 }
-async function copyInboundWebhook(){
-  const field=document.getElementById('inboundWebhook');
-  try{await navigator.clipboard.writeText(field.value);document.getElementById('phoneMessage').textContent='Inbound webhook copied.';}
-  catch(error){field.focus();field.select();document.getElementById('phoneMessage').textContent='Webhook selected. Use Copy from your phone menu.';}
+async function copyVapiWebhook(){
+  const field=document.getElementById('vapiServerUrl');
+  try{await navigator.clipboard.writeText(field.value);document.getElementById('vapiMessage').textContent='Vapi Server URL copied.';}
+  catch(error){field.focus();field.select();document.getElementById('vapiMessage').textContent='Server URL selected. Use Copy from your phone menu.';}
 }
-async function makeOutboundCall(){
-  const button=document.getElementById('outboundButton');
-  const message=document.getElementById('phoneMessage');
-  const to=document.getElementById('outboundNumber').value.trim();
-  if(!to){message.textContent='Enter a destination phone number first.';return;}
-  button.disabled=true;message.textContent='Requesting outbound call…';
+async function loadSmsStatus(){
+  const status=document.getElementById('smsStatus');
   try{
-    const response=await fetch('/api/phone/outbound',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to})});
+    const response=await fetch('/api/sms/status',{cache:'no-store'});
     const data=await response.json();
-    if(!response.ok) throw new Error(data.detail || 'Could not start call.');
-    message.textContent='Call request accepted by Plivo. Request ID: '+(data.request_uuid || 'submitted');
+    if(!response.ok) throw new Error(data.detail || 'Could not load SMS status.');
+    status.textContent=data.configured?'Telnyx connected · Sender: '+data.from_number:'Not connected. Add TELNYX_API_KEY and TELNYX_FROM_NUMBER in Render Environment.';
+  }catch(error){status.textContent=error.message;}
+}
+async function sendSms(){
+  const button=document.getElementById('sendSmsButton');
+  const message=document.getElementById('smsMessage');
+  const to=document.getElementById('smsTo').value.trim();
+  const body=document.getElementById('smsBody').value.trim();
+  const consent=document.getElementById('smsConsent').checked;
+  if(!to || !body){message.textContent='Enter the customer's phone number and message.';return;}
+  if(!consent){message.textContent='Confirm the customer's opt-in before sending.';return;}
+  button.disabled=true;message.textContent='Sending text…';
+  try{
+    const response=await fetch('/api/sms/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to,message:body,consent_confirmed:consent})});
+    const data=await response.json();
+    if(!response.ok) throw new Error(data.detail || 'Could not send text.');
+    message.textContent='Text accepted by Telnyx. Message ID: '+(data.message_id || 'accepted');
   }catch(error){message.textContent=error.message;}
   finally{button.disabled=false;}
 }
@@ -619,7 +645,8 @@ async function initAuth(){
     await loadLeads();
     await checkHealth();
     await loadBillingStatus();
-    await loadPhoneStatus();
+    await loadVapiStatus();
+    await loadSmsStatus();
   }catch(error){
     document.getElementById('authPanel').style.display='block';
     document.getElementById('dashboard').style.display='none';
