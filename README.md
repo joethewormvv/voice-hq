@@ -52,7 +52,7 @@ Voice HQ exposes GET /api/sms/status and authenticated POST /api/sms/send. Sendi
 
 ### Legacy Plivo code
 
-Older Plivo call endpoints remain in the backend for compatibility but are not exposed in the current phone UI. They are not part of the Vapi + Telnyx configuration above. Do not configure Plivo for this setup.
+Older Plivo inbound webhook helpers remain in the backend for compatibility. The Plivo outbound-call endpoint has been removed; outbound calling is not part of the Vapi + Telnyx setup. Do not configure Plivo for this setup.
 
 ## Install Voice HQ on Android
 
