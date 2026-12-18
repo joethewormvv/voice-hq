@@ -5,6 +5,7 @@ import urllib.error
 import urllib.request
 import urllib.parse
 from pathlib import Path
+from xml.sax.saxutils import escape as xml_escape
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
@@ -112,6 +113,14 @@ def db():
     if old_agent:
         conn.execute("INSERT OR IGNORE INTO legacy_agent SELECT * FROM agent")
         conn.execute("DROP TABLE agent")
+    # Phone integration metadata for Plivo-backed real PSTN calls.
+    agent_columns = [row["name"] for row in conn.execute("PRAGMA table_info(agents)")]
+    if "phone_number" not in agent_columns:
+        conn.execute("ALTER TABLE agents ADD COLUMN phone_number TEXT DEFAULT ''")
+    call_columns = [row["name"] for row in conn.execute("PRAGMA table_info(calls)")]
+    if "call_uuid" not in call_columns:
+        conn.execute("ALTER TABLE calls ADD COLUMN call_uuid TEXT")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_calls_call_uuid ON calls(call_uuid) WHERE call_uuid IS NOT NULL")
     conn.commit()
     return conn
 
@@ -192,6 +201,10 @@ class Speech(BaseModel):
 
 class LeadStatus(BaseModel):
     status: Literal["new", "contacted", "qualified", "closed", "lost"]
+
+
+class PhoneCall(BaseModel):
+    to: str = Field(min_length=7, max_length=40)
 
 
 def stripe_request(path, form=None, method="POST"):
@@ -337,6 +350,187 @@ async def billing_webhook(request: Request):
     return {"received": True}
 
 
+
+def plivo_xml(body):
+    return Response(content='<?xml version="1.0" encoding="UTF-8"?>' + body,
+                    media_type="application/xml")
+
+
+def plivo_env():
+    auth_id = os.getenv("PLIVO_AUTH_ID")
+    auth_token = os.getenv("PLIVO_AUTH_TOKEN")
+    if not auth_id or not auth_token:
+        raise HTTPException(status_code=503, detail="Plivo is not configured. Add PLIVO_AUTH_ID and PLIVO_AUTH_TOKEN in Render.")
+    return auth_id, auth_token
+
+
+def phone_public_base(request):
+    return os.getenv("APP_BASE_URL", str(request.base_url).rstrip("/")).rstrip("/")
+
+
+@app.get("/api/phone/status")
+def phone_status(request: Request):
+    user_id = session_user(request)
+    conn = db()
+    row = conn.execute("SELECT phone_number FROM agents WHERE user_id=?", (user_id,)).fetchone()
+    conn.close()
+    return {
+        "provider": "plivo",
+        "configured": bool(os.getenv("PLIVO_AUTH_ID") and os.getenv("PLIVO_AUTH_TOKEN")),
+        "phone_number": (row["phone_number"] or "") if row else "",
+        "inbound_webhook": phone_public_base(request) + "/api/phone/inbound"
+    }
+
+
+@app.post("/api/phone/config")
+async def phone_config(request: Request):
+    user_id = session_user(request)
+    payload = await request.json()
+    number = str(payload.get("phone_number", "")).strip()
+    if number and (not number.startswith("+") or not number[1:].isdigit() or len(number) < 8 or len(number) > 16):
+        raise HTTPException(status_code=400, detail="Use an international phone number format, such as +12135551234.")
+    conn = db()
+    conn.execute("UPDATE agents SET phone_number=? WHERE user_id=?", (number, user_id))
+    conn.commit()
+    conn.close()
+    return {"saved": True, "phone_number": number}
+
+
+@app.post("/api/phone/outbound")
+def phone_outbound(payload: PhoneCall, request: Request):
+    user_id = session_user(request)
+    auth_id, auth_token = plivo_env()
+    conn = db()
+    row = conn.execute("SELECT phone_number FROM agents WHERE user_id=?", (user_id,)).fetchone()
+    conn.close()
+    caller = (row["phone_number"] or "") if row else ""
+    if not caller:
+        raise HTTPException(status_code=400, detail="Save your Plivo phone number in Phone Settings first.")
+    destination = payload.to.strip()
+    if not destination.startswith("+") or not destination[1:].isdigit():
+        raise HTTPException(status_code=400, detail="Enter the destination in international format, e.g. +12135551234.")
+    base = phone_public_base(request)
+    body = json.dumps({
+        "from": caller,
+        "to": destination,
+        "answer_url": f"{base}/api/phone/answer?user_id={user_id}",
+        "answer_method": "GET"
+    }).encode()
+    req = urllib.request.Request(
+        f"https://api.plivo.com/v1/Account/{auth_id}/Call/",
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": "Basic " + __import__("base64").b64encode(f"{auth_id}:{auth_token}".encode()).decode()
+        },
+        method="POST"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as response:
+            result = json.loads(response.read().decode())
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode(errors="replace")[:500]
+        raise HTTPException(status_code=502, detail="Plivo could not start the call: " + detail)
+    except urllib.error.URLError:
+        raise HTTPException(status_code=502, detail="Could not reach Plivo.")
+    return {"started": True, "request_uuid": result.get("request_uuid"), "message": "Outbound call requested."}
+
+
+def phone_agent_for_user(user_id):
+    conn = db()
+    row = conn.execute(
+        "SELECT business_name,agent_name,greeting,instructions,business_type,website,address,service_area,business_hours,services,faqs "
+        "FROM agents WHERE user_id=?", (user_id,)
+    ).fetchone()
+    conn.close()
+    return row
+
+
+def phone_prompt_xml(user_id, call_uuid, prompt):
+    base = os.getenv("APP_BASE_URL", "https://voice-hq-1.onrender.com").rstrip("/")
+    action = f"{base}/api/phone/input?user_id={user_id}&call_uuid={urllib.parse.quote(call_uuid or '')}"
+    safe_prompt = xml_escape(prompt or "Hello! How can I help you today?")
+    safe_action = xml_escape(action, {'"': "&quot;"})
+    return plivo_xml(
+        f'<Response><GetInput action="{safe_action}" method="POST" inputType="speech" '
+        f'speechModel="phone_call" language="en-US" executionTimeout="15" '
+        f'finishOnKey="#" redirect="true"><Speak>{safe_prompt}</Speak></GetInput>'
+        f'<Speak>Sorry, I did not hear anything. Please call again. Goodbye.</Speak><Hangup/></Response>'
+    )
+
+
+@app.get("/api/phone/answer")
+def phone_answer(request: Request, user_id: int):
+    call_uuid = request.query_params.get("CallUUID", "")
+    agent = phone_agent_for_user(user_id)
+    if not agent:
+        return plivo_xml("<Response><Speak>This business is not configured yet. Goodbye.</Speak><Hangup/></Response>")
+    conn = db()
+    conn.execute(
+        "INSERT INTO calls (user_id,mode,transcript,call_uuid) VALUES (?,?,?,?)",
+        (user_id, "outbound", "", call_uuid or None)
+    )
+    conn.commit()
+    conn.close()
+    return phone_prompt_xml(user_id, call_uuid, agent["greeting"] or "Hello! How can I help you today?")
+
+
+@app.post("/api/phone/inbound")
+async def phone_inbound(request: Request):
+    form = urllib.parse.parse_qs((await request.body()).decode(errors="replace"))
+    to_number = (form.get("To") or [""])[0].strip()
+    call_uuid = (form.get("CallUUID") or [""])[0]
+    conn = db()
+    row = conn.execute("SELECT user_id FROM agents WHERE phone_number=?", (to_number,)).fetchone()
+    conn.close()
+    if not row:
+        return plivo_xml("<Response><Speak>This number is not connected to a Voice HQ agent. Goodbye.</Speak><Hangup/></Response>")
+    user_id = row["user_id"]
+    agent = phone_agent_for_user(user_id)
+    conn = db()
+    conn.execute(
+        "INSERT INTO calls (user_id,mode,transcript,call_uuid) VALUES (?,?,?,?)",
+        (user_id, "inbound", "", call_uuid or None)
+    )
+    conn.commit()
+    conn.close()
+    return phone_prompt_xml(user_id, call_uuid, agent["greeting"] or "Hello! How can I help you today?")
+
+
+@app.post("/api/phone/input")
+async def phone_input(request: Request, user_id: int, call_uuid: str = ""):
+    form = urllib.parse.parse_qs((await request.body()).decode(errors="replace"))
+    caller_text = (form.get("Speech") or [""])[0].strip()
+    if not caller_text:
+        return plivo_xml("<Response><Speak>Sorry, I missed that. Please say that again.</Speak><Redirect method=\"POST\">/api/phone/input</Redirect></Response>")
+    agent = phone_agent_for_user(user_id)
+    if not agent:
+        return plivo_xml("<Response><Speak>Sorry, this agent is unavailable. Goodbye.</Speak><Hangup/></Response>")
+    conn = db()
+    call = conn.execute(
+        "SELECT id,transcript FROM calls WHERE call_uuid=? AND user_id=? ORDER BY id DESC LIMIT 1",
+        (call_uuid, user_id)
+    ).fetchone() if call_uuid else None
+    if not call:
+        conn.close()
+        return plivo_xml("<Response><Speak>Sorry, this call session expired. Goodbye.</Speak><Hangup/></Response>")
+    history = []
+    for line in (call["transcript"] or "").splitlines()[-12:]:
+        if line.startswith("Caller: "):
+            history.append(ChatTurn(role="user", content=line[8:]))
+        elif line.startswith("Agent: "):
+            history.append(ChatTurn(role="assistant", content=line[7:]))
+    reply, ai_status = generate_reply(agent, caller_text, "inbound", history)
+    transcript = (call["transcript"] or "") + f"Caller: {caller_text}\nAgent: {reply}\n"
+    conn.execute("UPDATE calls SET transcript=? WHERE id=?", (transcript, call["id"]))
+    conn.commit()
+    conn.close()
+    if ai_status != "connected":
+        reply = "I'm having trouble reaching my assistant right now. Please leave your name and number after the tone. Goodbye."
+        return plivo_xml(f"<Response><Speak>{xml_escape(reply)}</Speak><Hangup/></Response>")
+    return phone_prompt_xml(user_id, call_uuid, reply)
+
+
 @app.get("/api/health")
 def health():
     storage_writable = False
@@ -353,8 +547,9 @@ def health():
         "ai_configured": bool(os.getenv("GEMINI_API_KEY") or os.getenv("OPENAI_API_KEY")),
         "ai_provider": "gemini" if os.getenv("GEMINI_API_KEY") else ("openai" if os.getenv("OPENAI_API_KEY") else None),
         "browser_voice_available": True,
-        "phone_calls_configured": False,
-        "phone_calls_note": "Browser voice testing works without a phone carrier. Real public phone numbers require a carrier.",
+        "phone_calls_configured": bool(os.getenv("PLIVO_AUTH_ID") and os.getenv("PLIVO_AUTH_TOKEN")),
+        "phone_calls_provider": "plivo",
+        "phone_calls_note": "Real inbound and outbound calls use Plivo. Configure credentials and a voice-enabled number to activate.",
         "storage_writable": storage_writable,
         "storage_mode": "render_persistent_disk" if str(DB).startswith("/var/data/") else "local_filesystem"
     }
@@ -437,11 +632,11 @@ def get_agent(request: Request):
     user_id = session_user(request)
     conn = db()
     row = conn.execute(
-        "SELECT business_name,agent_name,voice,voice_style,greeting,instructions,business_type,website,address,service_area,business_hours,services,faqs FROM agents WHERE user_id=?",
+        "SELECT business_name,agent_name,voice,voice_style,greeting,instructions,business_type,website,address,service_area,business_hours,services,faqs,phone_number FROM agents WHERE user_id=?",
         (user_id,)
     ).fetchone()
     conn.close()
-    return dict(zip(["business_name", "agent_name", "voice", "voice_style", "greeting", "instructions", "business_type", "website", "address", "service_area", "business_hours", "services", "faqs"], row))
+    return dict(zip(["business_name", "agent_name", "voice", "voice_style", "greeting", "instructions", "business_type", "website", "address", "service_area", "business_hours", "services", "faqs", "phone_number"], row))
 
 
 @app.post("/api/agent")
