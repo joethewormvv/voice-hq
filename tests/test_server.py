@@ -142,6 +142,29 @@ class VoiceHQTests(unittest.TestCase):
         self.assertEqual(result["storage_mode"], "local_filesystem")
 
 
+    def test_plivo_phone_xml_collects_speech_and_returns_to_voice_hq(self):
+        with patch.dict(os.environ, {"APP_BASE_URL": "https://voice-hq-1.onrender.com"}, clear=False):
+            response = server.phone_prompt_xml(7, "call-123", "Thanks for calling.")
+        self.assertIn("application/xml", response.media_type)
+        self.assertIn("inputType=\"speech\"", response.body.decode())
+        self.assertIn("speechModel=\"phone_call\"", response.body.decode())
+        self.assertIn("https://voice-hq-1.onrender.com/api/phone/input?user_id=7&amp;call_uuid=call-123", response.body.decode())
+        self.assertIn("Thanks for calling.", response.body.decode())
+
+    def test_phone_status_reports_plivo_setup_without_claiming_enabled(self):
+        request = Request({"type": "http", "method": "GET", "path": "/", "headers": [], "query_string": b""})
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(server, "DB", Path(directory) / "voice_hq_test.db"):
+                with patch.object(server, "session_user", return_value=1):
+                    with patch.dict(os.environ, {}, clear=False):
+                        os.environ.pop("PLIVO_AUTH_ID", None)
+                        os.environ.pop("PLIVO_AUTH_TOKEN", None)
+                        result = server.phone_status(request)
+        self.assertEqual(result["provider"], "plivo")
+        self.assertFalse(result["configured"])
+        self.assertEqual(result["phone_number"], "")
+
+
 
 if __name__ == "__main__":
     unittest.main()
