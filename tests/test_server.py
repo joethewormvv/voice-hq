@@ -56,6 +56,21 @@ class VoiceHQTests(unittest.TestCase):
                         server.create_lead(server.Lead(name="Taylor", request="Needs a quote"), request)
                     self.assertEqual(raised.exception.status_code, 400)
 
+    def test_business_voice_personality_is_saved_and_loaded(self):
+        request = Request({"type": "http", "method": "POST", "path": "/", "headers": [], "query_string": b""})
+        style = "Calm, upbeat, friendly West Coast receptionist with a relaxed pace."
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(server, "DB", Path(directory) / "voice_hq_test.db"):
+                conn = server.db()
+                conn.execute("INSERT INTO users(email,password_hash) VALUES (?,?)", ("voice@example.com", "hash"))
+                conn.execute("INSERT INTO agents(user_id,voice,voice_style) VALUES (?,?,?)", (1, "Aoede", style))
+                conn.commit()
+                conn.close()
+                with patch.object(server, "session_user", return_value=1):
+                    loaded = server.get_agent(request)
+                    self.assertEqual(loaded["voice_style"], style)
+                    self.assertEqual(loaded["voice"], "Aoede")
+
     @patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}, clear=False)
     def test_speak_uses_documented_gemini_tts_interactions_api(self):
         class TTSResponse(FakeResponse):
