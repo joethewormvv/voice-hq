@@ -112,7 +112,11 @@ button:disabled{opacity:.6}
 <p id="leadMessage" class="muted" role="status"></p>
 </div>
 </div>
+<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
 <h3>Saved leads</h3>
+<button type="button" onclick="exportLeads()">Export leads CSV</button>
+</div>
+<p class="muted">Update each lead as your team follows up. Export a copy whenever you need it.</p>
 <div id="leads" class="muted">No leads yet.</div>
 </section>
 <section class="card" style="margin-top:16px">
@@ -362,10 +366,43 @@ async function loadLeads(){
       heading.textContent=lead.name+' · '+lead.status;
       const details=document.createElement('div');
       details.textContent=[lead.phone,lead.email].filter(Boolean).join(' · ')+' — '+lead.request+(lead.follow_up?' · Follow up: '+lead.follow_up:'');
-      item.append(heading,details);
+      const status=document.createElement('select');
+      status.setAttribute('aria-label','Lead status for '+lead.name);
+      ['new','contacted','qualified','closed','lost'].forEach(value=>{
+        const option=document.createElement('option');
+        option.value=value; option.textContent=value.charAt(0).toUpperCase()+value.slice(1);
+        option.selected=lead.status===value; status.appendChild(option);
+      });
+      status.addEventListener('change',()=>updateLeadStatus(lead.id,status.value,status));
+      item.append(heading,details,status);
       container.appendChild(item);
     });
   }catch(error){}
+}
+async function updateLeadStatus(id,status,control){
+  control.disabled=true;
+  try{
+    const response=await fetch('/api/leads/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})});
+    const data=await response.json();
+    if(!response.ok) throw new Error(data.detail || 'Could not update lead.');
+    control.setAttribute('aria-label','Lead status updated to '+status);
+  }catch(error){
+    document.getElementById('leadMessage').textContent=error.message;
+    await loadLeads();
+  }finally{control.disabled=false;}
+}
+async function exportLeads(){
+  try{
+    const response=await fetch('/api/leads');
+    if(!response.ok) throw new Error('Sign in again to export leads.');
+    const rows=await response.json();
+    const columns=['id','name','phone','email','request','follow_up','status','created_at'];
+    const quote=value=>'"'+String(value??'').replace(/"/g,'""')+'"';
+    const csv=[columns.join(','),...rows.map(row=>columns.map(key=>quote(row[key])).join(','))].join('\r\n');
+    const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+    const link=document.createElement('a'); link.href=url; link.download='voice-hq-leads.csv';
+    document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+  }catch(error){document.getElementById('leadMessage').textContent=error.message;}
 }
 async function refresh(){
   try{
