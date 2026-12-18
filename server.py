@@ -601,18 +601,11 @@ def speak(payload: Speech, request: Request):
             inline = part.get("inlineData") or part.get("inline_data") or {}
             audio_data = inline.get("data")
             if audio_data:
-                # Gemini returns raw 24 kHz, 16-bit mono PCM (not a WAV
-                # container). Wrap it so browsers can play it reliably.
-                pcm = base64.b64decode(audio_data)
-                wav_buffer = io.BytesIO()
-                with wave.open(wav_buffer, "wb") as wav_file:
-                    wav_file.setnchannels(1)
-                    wav_file.setsampwidth(2)
-                    wav_file.setframerate(24000)
-                    wav_file.writeframes(pcm)
+                # Gemini 3.8 TTS returns a complete WAV container. Pass it
+                # through unchanged; wrapping WAV bytes as PCM corrupts playback.
                 return {
-                    "audio": base64.b64encode(wav_buffer.getvalue()).decode("ascii"),
-                    "mime_type": "audio/wav",
+                    "audio": audio_data,
+                    "mime_type": inline.get("mimeType") or inline.get("mime_type") or "audio/wav",
                     "voice": voice
                 }
         feedback = result.get("promptFeedback", {})
