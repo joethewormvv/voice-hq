@@ -147,6 +147,9 @@ class Lead(BaseModel):
 class Speech(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
 
+class LeadStatus(BaseModel):
+    status: Literal["new", "contacted", "qualified", "closed", "lost"]
+
 
 @app.get("/api/health")
 def health():
@@ -342,7 +345,12 @@ def chat(payload: Chat, request: Request):
         (user_id,)
     ).fetchone()
     reply, ai_status = generate_reply(agent, payload.message, payload.mode, payload.history)
-    transcript = f"Caller: {payload.message}\nAgent: {reply}"
+    transcript_lines = []
+    for turn in payload.history[-10:]:
+        speaker = "Caller" if turn.role == "user" else "Agent"
+        transcript_lines.append(f"{speaker}: {turn.content}")
+    transcript_lines.extend([f"Caller: {payload.message}", f"Agent: {reply}"])
+    transcript = "\n".join(transcript_lines)
     conn.execute(
         "INSERT INTO calls (user_id,mode,transcript) VALUES (?,?,?)",
         (user_id, payload.mode, transcript)
@@ -468,6 +476,21 @@ def list_leads(request: Request):
          "created_at": row["created_at"]}
         for row in rows
     ]
+
+
+@app.patch("/api/leads/{lead_id}")
+def update_lead_status(lead_id: int, payload: LeadStatus, request: Request):
+    user_id = session_user(request)
+    conn = db()
+    cur = conn.execute(
+        "UPDATE leads SET status=? WHERE id=? AND user_id=?",
+        (payload.status, lead_id, user_id)
+    )
+    conn.commit()
+    conn.close()
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Lead not found.")
+    return {"updated": True, "id": lead_id, "status": payload.status}
 
 
 @app.get("/api/calls")
