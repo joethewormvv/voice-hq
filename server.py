@@ -1006,7 +1006,7 @@ def speak(payload: Speech, request: Request):
 
 @app.websocket("/api/live")
 async def live_voice(websocket: WebSocket):
-    """Authenticated browser microphone stream using the free-tier Gemini 4 Live model."""
+    """Authenticated browser microphone stream using the Gemini 3.8 Live model."""
     try:
         user_id = session_user(websocket)
     except HTTPException:
@@ -1028,9 +1028,9 @@ async def live_voice(websocket: WebSocket):
         await websocket.close(code=4404, reason="Business profile not found.")
         return
 
-    voice = (row["voice"] or "Fola").strip()
+    voice = (row["voice"] or "Kore").strip()
     if voice == "default":
-        voice = "Fola"
+        voice = "Kore"
     business_context = "\n".join([
         "Business: " + (row["business_name"] or "the business"),
         "Business type: " + (row["business_type"] or "general"),
@@ -1078,7 +1078,7 @@ async def live_voice(websocket: WebSocket):
             )
         )
 
-        async with client.aio.live.connect(model="gemini-4-live", config=config) as session:
+        async with client.aio.live.connect(model="gemini-3.8-live", config=config) as session:
             async def browser_to_gemini():
                 while True:
                     audio_chunk = await websocket.receive_bytes()
