@@ -91,7 +91,7 @@ class VoiceHQTests(unittest.TestCase):
         spoken = payload["input"][0]["content"][0]
         self.assertEqual(spoken["text"], "Thanks for calling. How can I help?")
         self.assertEqual(spoken["annotations"][0]["type"], "speech_metadata")
-        self.assertIn("never robotic", spoken["annotations"][0]["style"])
+        self.assertIn("natural", spoken["annotations"][0]["style"])
 
 
     @patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}, clear=False)
