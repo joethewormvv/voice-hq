@@ -131,7 +131,7 @@ def public_widget_speak(widget_id: str, payload: PublicChat, request: Request):
         voice = "Kore"
     style = (row["voice_style"] if row else "") or "Warm, natural, confident American receptionist; relaxed conversational pace and clear pronunciation."
     body = json.dumps({
-        "model": os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-lite-tts"),
+        "model": os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts"),
         "input": [{"type": "user_input", "content": [{"type": "text", "text": payload.message,
             "annotations": [{"type": "speech_metadata", "style": style}]}]}],
         "response_format": {"type": "audio"},
