@@ -46,7 +46,7 @@ class SpeechEndpointTests(unittest.TestCase):
         server.DB = self.original_db
         self.temp_dir.cleanup()
 
-    def test_gemini_audio_is_requested_with_prebuilt_voice_and_wrapped_as_wav(self):
+    def test_gemini_interactions_audio_is_returned_as_original_wav(self):
         pcm = bytes([0, 0]) * 2400
         wav_buffer = BytesIO()
         with wave.open(wav_buffer, "wb") as wav_file:
