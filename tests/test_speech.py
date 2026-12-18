@@ -55,15 +55,12 @@ class SpeechEndpointTests(unittest.TestCase):
             wav_file.setframerate(24000)
             wav_file.writeframes(pcm)
         provider_payload = {
-            "candidates": [{
-                "content": {
-                    "parts": [{
-                        "inlineData": {
-                            "mimeType": "audio/wav",
-                            "data": base64.b64encode(wav_buffer.getvalue()).decode("ascii")
-                        }
-                    }]
-                }
+            "steps": [{
+                "type": "model_output",
+                "content": [{
+                    "type": "audio",
+                    "data": base64.b64encode(wav_buffer.getvalue()).decode("ascii")
+                }]
             }]
         }
         captured = {}
@@ -82,7 +79,18 @@ class SpeechEndpointTests(unittest.TestCase):
                     result = server.speak(server.Speech(text="Hello there."), Mock())
 
         request_body = json.loads(captured["request"].data.decode())
-        voice = request_body["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"]
+        self.assertEqual(captured["request"].full_url, "https://generativelanguage.googleapis.com/v1beta/interactions")
+        self.assertEqual(request_body["model"], "gemini-3.8-flash-lite-tts")
+        self.assertEqual(request_body["input"][0]["content"][0]["text"], "Hello there.")
+        self.assertEqual(
+            request_body["input"][0]["content"][0]["annotations"][0]["type"],
+            "speech_metadata"
+        )
+        self.assertEqual(
+            request_body["input"][0]["content"][0]["annotations"][0]["style"],
+            "warm, natural, friendly business receptionist; clear pronunciation, relaxed moderate pace, natural pauses, confident and helpful delivery"
+        )
+        voice = request_body["generation_config"]["speech_config"][0]["voice"]
         self.assertEqual(voice, "Kore")
         self.assertEqual(captured["timeout"], 45)
         self.assertEqual(result["mime_type"], "audio/wav")
