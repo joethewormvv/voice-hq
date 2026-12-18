@@ -552,8 +552,8 @@ async function sendSms(){
   const to=document.getElementById('smsTo').value.trim();
   const body=document.getElementById('smsBody').value.trim();
   const consent=document.getElementById('smsConsent').checked;
-  if(!to || !body){message.textContent='Enter the customer's phone number and message.';return;}
-  if(!consent){message.textContent='Confirm the customer's opt-in before sending.';return;}
+  if(!to || !body){message.textContent='Enter the customer phone number and message.';return;}
+  if(!consent){message.textContent='Confirm customer opt-in before sending.';return;}
   button.disabled=true;message.textContent='Sending text…';
   try{
     const response=await fetch('/api/sms/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to,message:body,consent_confirmed:consent})});
