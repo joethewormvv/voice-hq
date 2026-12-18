@@ -48,13 +48,19 @@ class SpeechEndpointTests(unittest.TestCase):
 
     def test_gemini_audio_is_requested_with_prebuilt_voice_and_wrapped_as_wav(self):
         pcm = bytes([0, 0]) * 2400
+        wav_buffer = BytesIO()
+        with wave.open(wav_buffer, "wb") as wav_file:
+            wav_file.setnchannels(1)
+            wav_file.setsampwidth(2)
+            wav_file.setframerate(24000)
+            wav_file.writeframes(pcm)
         provider_payload = {
             "candidates": [{
                 "content": {
                     "parts": [{
                         "inlineData": {
-                            "mimeType": "audio/pcm",
-                            "data": base64.b64encode(pcm).decode("ascii")
+                            "mimeType": "audio/wav",
+                            "data": base64.b64encode(wav_buffer.getvalue()).decode("ascii")
                         }
                     }]
                 }
@@ -82,6 +88,7 @@ class SpeechEndpointTests(unittest.TestCase):
         self.assertEqual(result["mime_type"], "audio/wav")
 
         wav_bytes = base64.b64decode(result["audio"])
+        self.assertEqual(wav_bytes, wav_buffer.getvalue())
         with wave.open(BytesIO(wav_bytes), "rb") as audio:
             self.assertEqual(audio.getnchannels(), 1)
             self.assertEqual(audio.getsampwidth(), 2)
