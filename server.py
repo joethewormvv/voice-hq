@@ -453,7 +453,7 @@ def phone_prompt_xml(user_id, call_uuid, prompt):
     safe_action = xml_escape(action, {'"': "&quot;"})
     return plivo_xml(
         f'<Response><GetInput action="{safe_action}" method="POST" inputType="speech" '
-        f'speechModel="phone_call" language="en-US" executionTimeout="15" '
+        f'speechModel="phone_call" language="en-US" executionTimeout="25" speechEndTimeout="5" '
         f'finishOnKey="#" redirect="true"><Speak>{safe_prompt}</Speak></GetInput>'
         f'<Speak>Sorry, I did not hear anything. Please call again. Goodbye.</Speak><Hangup/></Response>'
     )
@@ -502,7 +502,10 @@ async def phone_input(request: Request, user_id: int, call_uuid: str = ""):
     form = urllib.parse.parse_qs((await request.body()).decode(errors="replace"))
     caller_text = (form.get("Speech") or [""])[0].strip()
     if not caller_text:
-        return plivo_xml("<Response><Speak>Sorry, I missed that. Please say that again.</Speak><Redirect method=\"POST\">/api/phone/input</Redirect></Response>")
+        agent = phone_agent_for_user(user_id)
+        if not agent:
+            return plivo_xml("<Response><Speak>Sorry, this agent is unavailable. Goodbye.</Speak><Hangup/></Response>")
+        return phone_prompt_xml(user_id, call_uuid, "Sorry, I missed that. Please say that again. " + (agent["greeting"] or "How can I help you?"))
     agent = phone_agent_for_user(user_id)
     if not agent:
         return plivo_xml("<Response><Speak>Sorry, this agent is unavailable. Goodbye.</Speak><Hangup/></Response>")
