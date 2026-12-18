@@ -557,33 +557,32 @@ def speak(payload: Speech, request: Request):
     if voice == "default":
         voice = "Kore"
 
-    # Gemini 3.8 TTS is served through generateContent (not the Interactions API).
-    # Keep the spoken text verbatim and pass delivery direction as speechMetadata.
     model = os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-lite-tts")
     body = json.dumps({
-        "contents": [{
-            "role": "user",
-            "parts": [{
+        "model": model,
+        "input": [{
+            "type": "user_input",
+            "content": [{
+                "type": "text",
                 "text": payload.text,
-                "speechMetadata": {
+                "annotations": [{
+                    "type": "speech_metadata",
                     "style": (
-                        "Speak like a real, friendly American business receptionist. "
-                        "Warm and confident, relaxed conversational pace, natural pauses, "
-                        "subtle expressive intonation, clear pronunciation, not robotic or "
-                        "overly cheerful. Sound spontaneous and helpful."
+                        "Warm, natural American business receptionist. "
+                        "Conversational and confident, relaxed moderate pace, "
+                        "natural pauses and expressive intonation, clear pronunciation. "
+                        "Sound human and helpful, never robotic or overly cheerful."
                     )
-                }
+                }]
             }]
         }],
-        "generationConfig": {
-            "responseModalities": ["AUDIO"],
-            "speechConfig": {
-                "voiceConfig": {"voice": voice}
-            }
+        "response_format": {"type": "audio"},
+        "generation_config": {
+            "speech_config": [{"voice": voice}]
         }
     }).encode()
     req = urllib.request.Request(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/interactions",
         data=body,
         headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
         method="POST"
@@ -592,23 +591,20 @@ def speak(payload: Speech, request: Request):
         with urllib.request.urlopen(req, timeout=45) as response:
             result = json.loads(response.read().decode())
 
-        candidates = result.get("candidates") or []
-        parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
-        audio_parts = [
-            part.get("inlineData")
-            for part in parts
-            if part.get("inlineData", {}).get("data")
-        ]
+        audio_parts = []
+        for step in result.get("steps", []):
+            if step.get("type") == "model_output":
+                audio_parts.extend(
+                    item for item in step.get("content", [])
+                    if item.get("type") == "audio" and item.get("data")
+                )
         if audio_parts:
-            audio = audio_parts[-1]
             return {
-                "audio": audio["data"],
-                "mime_type": audio.get("mimeType", "audio/wav"),
+                "audio": audio_parts[-1]["data"],
+                "mime_type": audio_parts[-1].get("mime_type", "audio/wav"),
                 "voice": voice
             }
-        feedback = result.get("promptFeedback", {})
-        reason = feedback.get("blockReason") or "No audio returned by the Gemini TTS model."
-        raise HTTPException(status_code=502, detail=f"Gemini TTS returned no audio: {reason}")
+        raise HTTPException(status_code=502, detail="Gemini TTS completed without returning audio.")
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode(errors="replace")[:700]
         raise HTTPException(status_code=exc.code, detail=f"Gemini voice error: {detail}")
