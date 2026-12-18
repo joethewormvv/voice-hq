@@ -1,5 +1,7 @@
 import base64
 import json
+import io
+import wave
 import os
 import sqlite3
 import urllib.error
@@ -243,7 +245,6 @@ def billing_checkout(request: Request):
         conn.commit()
     conn.close()
     base = os.getenv("APP_BASE_URL", str(request.base_url).rstrip("/"))
-    suffix = "".join(__import__("secrets").choice("abcdefghijklmnopqrstuvwxyz") for _ in range(8))
     session = stripe_request("checkout/sessions", {
         "mode": "subscription",
         "customer": customer_id,
@@ -253,7 +254,6 @@ def billing_checkout(request: Request):
         "subscription_data[metadata][user_id]": str(user_id),
         "success_url": base + "/?billing=success",
         "cancel_url": base + "/?billing=cancelled",
-        "integration_identifier": "voice_hq_subscription_" + suffix
     })
     return {"url": session["url"]}
 
@@ -563,21 +563,24 @@ def speak(payload: Speech, request: Request):
     # Use Gemini's documented generateContent TTS endpoint. It returns a
     # complete WAV file, which the browser can play without transcoding.
     model = os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-lite-tts")
+    # Gemini 3.8 TTS expects delivery guidance in the text prompt and
+    # the selected prebuilt voice under prebuiltVoiceConfig.voiceName.
+    spoken_prompt = (
+        "Read the following words as a warm, natural, friendly business receptionist. "
+        "Use clear pronunciation, a relaxed moderate pace, natural pauses, and confident helpful delivery. "
+        "Do not add words or commentary.\n\n"
+        + payload.text
+    )
     body = json.dumps({
         "contents": [{
             "role": "user",
-            "parts": [{
-                "text": payload.text,
-                "speechMetadata": {
-                    "style": "Warm, natural, friendly human conversation. Clear pronunciation, relaxed moderate pace, natural pauses, and confident helpful delivery."
-                }
-            }]
+            "parts": [{"text": spoken_prompt}]
         }],
         "generationConfig": {
             "responseModalities": ["AUDIO"],
             "speechConfig": {
                 "voiceConfig": {
-                    "voice": voice
+                    "prebuiltVoiceConfig": {"voiceName": voice}
                 }
             }
         }
@@ -598,9 +601,18 @@ def speak(payload: Speech, request: Request):
             inline = part.get("inlineData") or part.get("inline_data") or {}
             audio_data = inline.get("data")
             if audio_data:
+                # Gemini returns raw 24 kHz, 16-bit mono PCM (not a WAV
+                # container). Wrap it so browsers can play it reliably.
+                pcm = base64.b64decode(audio_data)
+                wav_buffer = io.BytesIO()
+                with wave.open(wav_buffer, "wb") as wav_file:
+                    wav_file.setnchannels(1)
+                    wav_file.setsampwidth(2)
+                    wav_file.setframerate(24000)
+                    wav_file.writeframes(pcm)
                 return {
-                    "audio": audio_data,
-                    "mime_type": inline.get("mimeType") or inline.get("mime_type") or "audio/wav",
+                    "audio": base64.b64encode(wav_buffer.getvalue()).decode("ascii"),
+                    "mime_type": "audio/wav",
                     "voice": voice
                 }
         feedback = result.get("promptFeedback", {})
