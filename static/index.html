@@ -103,6 +103,15 @@ button:disabled{opacity:.6}
 
 <div style="display:flex;justify-content:flex-end"><button onclick="signOut()">Sign out</button></div>
 <section class="card" style="margin-top:16px">
+<h2>Plan and billing</h2>
+<p class="muted" id="billingStatus">Checking subscription status…</p>
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+<button type="button" id="subscribeButton" onclick="startSubscription()">Choose subscription</button>
+<button type="button" id="portalButton" onclick="openBillingPortal()">Manage billing</button>
+</div>
+<p class="muted">Secure subscription checkout and payment-method management are handled by Stripe.</p>
+</section>
+<section class="card" style="margin-top:16px">
 <h2>Capture a customer lead</h2>
 <p class="muted">Save a caller's details and what they need so the business can follow up. Add at least a phone number or email.</p>
 <div class="grid">
@@ -431,6 +440,52 @@ async function refresh(){
     });
   }catch(e){}
 }
+async function loadBillingStatus(){
+  const el=document.getElementById('billingStatus');
+  const subscribe=document.getElementById('subscribeButton');
+  const portal=document.getElementById('portalButton');
+  try{
+    const response=await fetch('/api/billing/status');
+    const data=await response.json();
+    if(!response.ok) throw new Error(data.detail || 'Could not load billing status.');
+    if(!data.configured){
+      el.textContent='Billing setup is prepared but not activated. Stripe secret key and subscription price ID are required.';
+      subscribe.disabled=true; portal.disabled=true; return;
+    }
+    const labels={active:'Active subscription',trialing:'Free trial active',past_due:'Payment needs attention',canceled:'Subscription canceled',inactive:'No active subscription',pending:'Checkout pending'};
+    el.textContent=(labels[data.status] || data.status)+' · '+(data.cancel_at_period_end?'Scheduled to cancel at period end.':'');
+    subscribe.textContent=data.status==='active' || data.status==='trialing'?'Subscription active':'Subscribe';
+    subscribe.disabled=data.status==='active' || data.status==='trialing';
+    portal.disabled=false;
+    if(data.attention_required) el.textContent+=' · Stripe has flagged a payment or risk event for review.';
+  }catch(error){el.textContent=error.message;}
+}
+async function startSubscription(){
+  const button=document.getElementById('subscribeButton');
+  button.disabled=true;
+  try{
+    const response=await fetch('/api/billing/checkout',{method:'POST'});
+    const data=await response.json();
+    if(!response.ok) throw new Error(data.detail || 'Could not start checkout.');
+    window.location.href=data.url;
+  }catch(error){
+    document.getElementById('billingStatus').textContent=error.message;
+    button.disabled=false;
+  }
+}
+async function openBillingPortal(){
+  const button=document.getElementById('portalButton');
+  button.disabled=true;
+  try{
+    const response=await fetch('/api/billing/portal',{method:'POST'});
+    const data=await response.json();
+    if(!response.ok) throw new Error(data.detail || 'Could not open billing portal.');
+    window.location.href=data.url;
+  }catch(error){
+    document.getElementById('billingStatus').textContent=error.message;
+    button.disabled=false;
+  }
+}
 async function authenticate(action){
   const email=document.getElementById('authEmail').value.trim();
   const password=document.getElementById('authPassword').value;
@@ -466,6 +521,7 @@ async function initAuth(){
     await load();
     await loadLeads();
     await checkHealth();
+    await loadBillingStatus();
   }catch(error){
     document.getElementById('authPanel').style.display='block';
     document.getElementById('dashboard').style.display='none';
