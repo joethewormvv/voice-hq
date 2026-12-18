@@ -242,9 +242,9 @@ async function checkHealth(){
     const data=await response.json();
     if(data.ai_configured){
       const provider=(data.ai_provider||'AI').toUpperCase();
-      el.innerHTML='<strong>AI key detected:</strong> '+provider+' · AI replies ready · Gemini natural voice available';
+      el.innerHTML='<strong>AI key detected:</strong> '+provider+' · AI replies ready · Gemini natural voice available · Phone network not connected (browser tests only)';
     }else{
-      el.innerHTML='<strong>AI key not detected.</strong> Add GEMINI_API_KEY in Render → Environment, then redeploy.';
+      el.innerHTML='<strong>AI key not detected.</strong> Add GEMINI_API_KEY in Render → Environment, then redeploy. Phone network is not connected; browser tests only.';
     }
   }catch(e){
     el.textContent='Could not check AI connection. The server may still be starting; refresh in a moment.';
