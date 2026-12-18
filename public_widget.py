@@ -3,6 +3,9 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 import secrets
 import json
+import os
+import urllib.request
+import urllib.error
 
 from server import db, session_user, generate_reply, ChatTurn
 
@@ -107,3 +110,46 @@ def public_widget_chat(widget_id: str, payload: PublicChat, request: Request):
     conn.commit()
     conn.close()
     return {"reply": reply, "status": status}
+
+
+@router.post("/api/widget/{widget_id}/speak")
+def public_widget_speak(widget_id: str, payload: PublicChat, request: Request):
+    enforce_public_rate_limit(request)
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        raise HTTPException(status_code=503, detail="Natural AI voice is not configured.")
+    conn = db()
+    conn.execute("CREATE TABLE IF NOT EXISTS widget_keys (user_id INTEGER PRIMARY KEY, widget_id TEXT UNIQUE NOT NULL)")
+    owner = conn.execute("SELECT user_id FROM widget_keys WHERE widget_id=?", (widget_id,)).fetchone()
+    if not owner:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Widget not found.")
+    row = conn.execute("SELECT voice,voice_style FROM agents WHERE user_id=?", (owner["user_id"],)).fetchone()
+    conn.close()
+    voice = (row["voice"] if row else "Kore") or "Kore"
+    if voice == "default":
+        voice = "Kore"
+    style = (row["voice_style"] if row else "") or "Warm, natural, confident American receptionist; relaxed conversational pace and clear pronunciation."
+    body = json.dumps({
+        "model": os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-lite-tts"),
+        "input": [{"type": "user_input", "content": [{"type": "text", "text": payload.message,
+            "annotations": [{"type": "speech_metadata", "style": style}]}]}],
+        "response_format": {"type": "audio"},
+        "generation_config": {"speech_config": [{"voice": voice}]}
+    }).encode()
+    req = urllib.request.Request("https://generativelanguage.googleapis.com/v1beta/interactions",
+        data=body, headers={"Content-Type": "application/json", "x-goog-api-key": api_key}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=45) as response:
+            result = json.loads(response.read().decode())
+        for step in result.get("steps", []):
+            if step.get("type") == "model_output":
+                for item in step.get("content", []):
+                    if item.get("type") == "audio" and item.get("data"):
+                        return {"audio": item["data"], "mime_type": item.get("mime_type", "audio/wav")}
+        raise HTTPException(status_code=502, detail="Voice service returned no audio.")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode(errors="replace")[:400]
+        raise HTTPException(status_code=502, detail="Voice service error: " + detail)
+    except urllib.error.URLError:
+        raise HTTPException(status_code=502, detail="Voice service could not be reached.")
