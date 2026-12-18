@@ -7,6 +7,21 @@ import json
 from server import db, session_user, generate_reply, ChatTurn
 
 router = APIRouter()
+from collections import defaultdict, deque
+import time
+
+_request_windows = defaultdict(deque)
+
+def enforce_public_rate_limit(request: Request):
+    ip = request.client.host if request.client else "unknown"
+    now = time.time()
+    window = _request_windows[ip]
+    while window and now - window[0] > 60:
+        window.popleft()
+    if len(window) >= 20:
+        raise HTTPException(status_code=429, detail="Too many messages. Please wait a minute and try again.")
+    window.append(now)
+
 
 class PublicChat(BaseModel):
     message: str = Field(min_length=1, max_length=1200)
@@ -75,6 +90,7 @@ def widget_config(widget_id: str):
 
 @router.post("/api/widget/{widget_id}/chat")
 def public_widget_chat(widget_id: str, payload: PublicChat, request: Request):
+    enforce_public_rate_limit(request)
     conn = db()
     conn.execute("CREATE TABLE IF NOT EXISTS widget_keys (user_id INTEGER PRIMARY KEY, widget_id TEXT UNIQUE NOT NULL)")
     owner = conn.execute("SELECT user_id FROM widget_keys WHERE widget_id=?", (widget_id,)).fetchone()
