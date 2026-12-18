@@ -3,6 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b1020">
+<link rel="manifest" href="/static/manifest.webmanifest">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <title>Voice HQ</title>
 <style>
 *{box-sizing:border-box}
@@ -29,6 +32,7 @@ button:disabled{opacity:.6}
 <section class="hero">
 <h1>Voice HQ</h1>
 <div class="muted">Your business voice-agent control room</div>
+<div style="margin-top:14px"><button id="installAppButton" type="button" hidden>Install Voice HQ</button></div>
 <p class="muted">Build and test your AI receptionist with browser-based voice. No Twilio account or phone provider is needed for browser testing.</p>
 <div id="serviceStatus" class="health" role="status" aria-live="polite">Checking AI connection…</div>
 </section>
@@ -631,6 +635,27 @@ async function initAuth(){
     document.getElementById('authPanel').style.display='block';
     document.getElementById('dashboard').style.display='none';
   }
+}
+let deferredInstallPrompt=null;
+window.addEventListener('beforeinstallprompt',event=>{
+  event.preventDefault();
+  deferredInstallPrompt=event;
+  const button=document.getElementById('installAppButton');
+  button.hidden=false;
+});
+document.getElementById('installAppButton').addEventListener('click',async()=>{
+  if(!deferredInstallPrompt)return;
+  deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice;
+  deferredInstallPrompt=null;
+  document.getElementById('installAppButton').hidden=true;
+});
+window.addEventListener('appinstalled',()=>{
+  const button=document.getElementById('installAppButton');
+  button.hidden=true;
+});
+if('serviceWorker' in navigator){
+  window.addEventListener('load',()=>navigator.serviceWorker.register('/static/sw.js').catch(()=>{}));
 }
 initAuth();
 </script>
