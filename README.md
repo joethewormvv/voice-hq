@@ -9,8 +9,8 @@ Voice HQ is a customizable AI receptionist prototype for businesses.
 - Saved conversation transcripts in SQLite.
 - Free browser voice testing in supported browsers:
   - Speech recognition through the browser's Web Speech API.
-  - Spoken replies through Gemini 3.8 Flash-Lite TTS using the selected Gemini voice, with device speech as a fallback.
-  - Gemini audio is wrapped as WAV for browser playback.
+  - Spoken replies through Gemini 3.8 Flash-Lite TTS using the selected Gemini voice and natural-delivery metadata, with device speech as a fallback.
+  - Gemini 3.8 TTS uses Google's documented Interactions API and returns its complete WAV audio for browser playback.
   - Optional hands-free back-and-forth testing.
 - Health endpoint: `/api/health`.
 
