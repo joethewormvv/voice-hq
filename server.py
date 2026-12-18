@@ -446,7 +446,7 @@ def generate_reply(agent, message, mode, history=None):
     system_prompt = (
         f"You are {name}, the voice assistant for {business}. "
         f"Call direction: {mode}. Your opening greeting is: {greeting} "
-        f"Business instructions: {instructions} " + business_context
+        f"Business instructions: {instructions} " + business_context +
         "Speak naturally and concisely, as in a real phone conversation. "
         "Ask one question at a time. For genuine customer inquiries, politely collect their name and a callback phone number or email, plus a concise description of what they need and the best follow-up time. Do not pressure callers who decline. Never claim an appointment, purchase, "
         "refund, or other action is completed unless the system confirms it. "
