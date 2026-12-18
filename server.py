@@ -356,6 +356,37 @@ def plivo_xml(body):
                     media_type="application/xml")
 
 
+def plivo_signature_valid(request, body=b""):
+    auth_token = os.getenv("PLIVO_AUTH_TOKEN")
+    if not auth_token:
+        return False
+    nonce = request.headers.get("X-Plivo-Signature-V3-Nonce", "")
+    signatures = [
+        value.strip()
+        for header in ("X-Plivo-Signature-V3", "X-Plivo-Signature-Ma-V3")
+        for value in request.headers.get(header, "").split(",")
+        if value.strip()
+    ]
+    if not nonce or not signatures:
+        return False
+    signed = str(request.url)
+    if request.method.upper() == "POST":
+        params = urllib.parse.parse_qsl(body.decode(errors="replace"), keep_blank_values=True)
+        signed += "." + "".join(key + value for key, value in sorted(params, key=lambda pair: pair[0]))
+    signed += "." + nonce
+    expected = __import__("base64").b64encode(
+        __import__("hmac").new(auth_token.encode(), signed.encode(), __import__("hashlib").sha256).digest()
+    ).decode()
+    return any(__import__("hmac").compare_digest(expected, value) for value in signatures)
+
+
+async def require_plivo_webhook(request: Request):
+    body = await request.body() if request.method.upper() == "POST" else b""
+    if not plivo_signature_valid(request, body):
+        raise HTTPException(status_code=403, detail="Invalid Plivo webhook signature.")
+    return body
+
+
 def plivo_env():
     auth_id = os.getenv("PLIVO_AUTH_ID")
     auth_token = os.getenv("PLIVO_AUTH_TOKEN")
@@ -460,7 +491,8 @@ def phone_prompt_xml(user_id, call_uuid, prompt):
 
 
 @app.get("/api/phone/answer")
-def phone_answer(request: Request, user_id: int):
+async def phone_answer(request: Request, user_id: int):
+    await require_plivo_webhook(request)
     call_uuid = request.query_params.get("CallUUID", "")
     agent = phone_agent_for_user(user_id)
     if not agent:
@@ -477,7 +509,8 @@ def phone_answer(request: Request, user_id: int):
 
 @app.post("/api/phone/inbound")
 async def phone_inbound(request: Request):
-    form = urllib.parse.parse_qs((await request.body()).decode(errors="replace"))
+    body = await require_plivo_webhook(request)
+    form = urllib.parse.parse_qs(body.decode(errors="replace"))
     to_number = (form.get("To") or [""])[0].strip()
     call_uuid = (form.get("CallUUID") or [""])[0]
     conn = db()
@@ -499,7 +532,8 @@ async def phone_inbound(request: Request):
 
 @app.post("/api/phone/input")
 async def phone_input(request: Request, user_id: int, call_uuid: str = ""):
-    form = urllib.parse.parse_qs((await request.body()).decode(errors="replace"))
+    body = await require_plivo_webhook(request)
+    form = urllib.parse.parse_qs(body.decode(errors="replace"))
     caller_text = (form.get("Speech") or [""])[0].strip()
     if not caller_text:
         agent = phone_agent_for_user(user_id)
