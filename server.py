@@ -1,7 +1,4 @@
-import base64
 import json
-import io
-import wave
 import os
 import sqlite3
 import urllib.error
