@@ -4,6 +4,7 @@ import os
 import sqlite3
 import urllib.error
 import urllib.request
+import urllib.parse
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -56,6 +57,18 @@ def db():
             user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
             mode TEXT, transcript TEXT,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS subscriptions (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            stripe_customer_id TEXT UNIQUE,
+            stripe_subscription_id TEXT,
+            status TEXT NOT NULL DEFAULT 'inactive',
+            current_period_end INTEGER,
+            cancel_at_period_end INTEGER NOT NULL DEFAULT 0,
+            attention_required INTEGER NOT NULL DEFAULT 0,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
     """)
     conn.execute("""
@@ -164,6 +177,146 @@ class Speech(BaseModel):
 
 class LeadStatus(BaseModel):
     status: Literal["new", "contacted", "qualified", "closed", "lost"]
+
+
+def stripe_request(path, form=None, method="POST"):
+    key = os.getenv("STRIPE_SECRET_KEY")
+    if not key:
+        raise HTTPException(status_code=503, detail="Billing is not configured yet.")
+    data = urllib.parse.urlencode(form or {}).encode() if form is not None else None
+    req = urllib.request.Request(
+        "https://api.stripe.com/v1/" + path,
+        data=data,
+        headers={"Authorization": "Bearer " + key, "Content-Type": "application/x-www-form-urlencoded"},
+        method=method
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as response:
+            return json.loads(response.read().decode())
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode(errors="replace")[:500]
+        raise HTTPException(status_code=502, detail="Stripe request failed: " + detail)
+    except urllib.error.URLError:
+        raise HTTPException(status_code=502, detail="Could not reach the billing service.")
+
+
+@app.get("/api/billing/status")
+def billing_status(request: Request):
+    user_id = session_user(request)
+    conn = db()
+    row = conn.execute(
+        "SELECT status,current_period_end,cancel_at_period_end,attention_required FROM subscriptions WHERE user_id=?",
+        (user_id,)
+    ).fetchone()
+    conn.close()
+    return {
+        "configured": bool(os.getenv("STRIPE_SECRET_KEY") and os.getenv("STRIPE_PRICE_ID")),
+        "status": row["status"] if row else "inactive",
+        "current_period_end": row["current_period_end"] if row else None,
+        "cancel_at_period_end": bool(row["cancel_at_period_end"]) if row else False,
+        "attention_required": bool(row["attention_required"]) if row else False
+    }
+
+
+@app.post("/api/billing/checkout")
+def billing_checkout(request: Request):
+    user_id = session_user(request)
+    price_id = os.getenv("STRIPE_PRICE_ID")
+    if not price_id:
+        raise HTTPException(status_code=503, detail="Set STRIPE_PRICE_ID to the Voice HQ subscription price in Stripe.")
+    conn = db()
+    user = conn.execute("SELECT email FROM users WHERE id=?", (user_id,)).fetchone()
+    sub = conn.execute("SELECT stripe_customer_id FROM subscriptions WHERE user_id=?", (user_id,)).fetchone()
+    customer_id = sub["stripe_customer_id"] if sub else None
+    if not customer_id:
+        customer = stripe_request("customers", {
+            "email": user["email"],
+            "metadata[user_id]": str(user_id),
+            "metadata[app]": "voice_hq"
+        })
+        customer_id = customer["id"]
+        conn.execute(
+            "INSERT INTO subscriptions (user_id,stripe_customer_id) VALUES (?,?) "
+            "ON CONFLICT(user_id) DO UPDATE SET stripe_customer_id=excluded.stripe_customer_id",
+            (user_id, customer_id)
+        )
+        conn.commit()
+    conn.close()
+    base = os.getenv("APP_BASE_URL", str(request.base_url).rstrip("/"))
+    suffix = "".join(__import__("secrets").choice("abcdefghijklmnopqrstuvwxyz") for _ in range(8))
+    session = stripe_request("checkout/sessions", {
+        "mode": "subscription",
+        "customer": customer_id,
+        "line_items[0][price]": price_id,
+        "line_items[0][quantity]": "1",
+        "client_reference_id": str(user_id),
+        "subscription_data[metadata][user_id]": str(user_id),
+        "success_url": base + "/?billing=success",
+        "cancel_url": base + "/?billing=cancelled",
+        "integration_identifier": "voice_hq_subscription_" + suffix
+    })
+    return {"url": session["url"]}
+
+
+@app.post("/api/billing/portal")
+def billing_portal(request: Request):
+    user_id = session_user(request)
+    conn = db()
+    row = conn.execute("SELECT stripe_customer_id FROM subscriptions WHERE user_id=?", (user_id,)).fetchone()
+    conn.close()
+    if not row or not row["stripe_customer_id"]:
+        raise HTTPException(status_code=404, detail="No billing customer exists yet. Start a subscription first.")
+    base = os.getenv("APP_BASE_URL", str(request.base_url).rstrip("/"))
+    session = stripe_request("billing_portal/sessions", {
+        "customer": row["stripe_customer_id"],
+        "return_url": base + "/"
+    })
+    return {"url": session["url"]}
+
+
+@app.post("/api/billing/webhook")
+async def billing_webhook(request: Request):
+    secret = os.getenv("STRIPE_WEBHOOK_SECRET")
+    if not secret:
+        raise HTTPException(status_code=503, detail="Billing webhook is not configured.")
+    raw = await request.body()
+    signature = request.headers.get("stripe-signature", "")
+    parts = dict(item.split("=", 1) for item in signature.split(",") if "=" in item)
+    timestamp = parts.get("t", "")
+    signatures = [value for key, value in (item.split("=", 1) for item in signature.split(",") if "=" in item) if key == "v1"]
+    try:
+        signed_payload = timestamp.encode() + b"." + raw
+        expected = __import__("hmac").new(secret.encode(), signed_payload, __import__("hashlib").sha256).hexdigest()
+        valid_time = abs(int(__import__("time").time()) - int(timestamp)) <= 300
+        valid_signature = any(__import__("hmac").compare_digest(expected, value) for value in signatures)
+    except (ValueError, TypeError):
+        valid_time, valid_signature = False, False
+    if not (valid_time and valid_signature):
+        raise HTTPException(status_code=400, detail="Invalid webhook signature.")
+    event = json.loads(raw.decode())
+    event_type = event.get("type", "")
+    obj = event.get("data", {}).get("object", {})
+    customer_id = obj.get("customer")
+    conn = db()
+    if event_type in ("customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted"):
+        status = obj.get("status", "inactive")
+        conn.execute(
+            "INSERT INTO subscriptions (user_id,stripe_customer_id,stripe_subscription_id,status,current_period_end,cancel_at_period_end) "
+            "SELECT user_id,?, ?, ?, ?, ? FROM subscriptions WHERE stripe_customer_id=? "
+            "ON CONFLICT(user_id) DO UPDATE SET stripe_subscription_id=excluded.stripe_subscription_id,status=excluded.status,"
+            "current_period_end=excluded.current_period_end,cancel_at_period_end=excluded.cancel_at_period_end,updated_at=CURRENT_TIMESTAMP",
+            (customer_id, obj.get("id"), status, obj.get("current_period_end"),
+             int(bool(obj.get("cancel_at_period_end"))), customer_id)
+        )
+    elif event_type == "invoice.paid" and customer_id:
+        conn.execute("UPDATE subscriptions SET status='active',updated_at=CURRENT_TIMESTAMP WHERE stripe_customer_id=?", (customer_id,))
+    elif event_type == "invoice.payment_failed" and customer_id:
+        conn.execute("UPDATE subscriptions SET status='past_due',updated_at=CURRENT_TIMESTAMP WHERE stripe_customer_id=?", (customer_id,))
+    elif event_type in ("charge.dispute.created", "charge.refunded", "radar.early_fraud_warning.created") and customer_id:
+        conn.execute("UPDATE subscriptions SET attention_required=1,updated_at=CURRENT_TIMESTAMP WHERE stripe_customer_id=?", (customer_id,))
+    conn.commit()
+    conn.close()
+    return {"received": True}
 
 
 @app.get("/api/health")
