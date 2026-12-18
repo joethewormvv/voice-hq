@@ -67,10 +67,13 @@ class SpeechEndpointTests(unittest.TestCase):
             captured["timeout"] = timeout
             return FakeResponse(json.dumps(provider_payload).encode())
 
-        with patch.object(server, "session_user", return_value=1), \\
-             patch.dict(os.environ, {"GEMINI_API_KEY": "test-key", "GEMINI_TTS_MODEL": "gemini-3.8-flash-lite-tts"}), \\
-             patch.object(server.urllib.request, "urlopen", side_effect=fake_urlopen):
-            result = server.speak(server.Speech(text="Hello there."), Mock())
+        with patch.object(server, "session_user", return_value=1):
+            with patch.dict(os.environ, {
+                "GEMINI_API_KEY": "test-key",
+                "GEMINI_TTS_MODEL": "gemini-3.8-flash-lite-tts"
+            }):
+                with patch.object(server.urllib.request, "urlopen", side_effect=fake_urlopen):
+                    result = server.speak(server.Speech(text="Hello there."), Mock())
 
         request_body = json.loads(captured["request"].data.decode())
         voice = request_body["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"]
