@@ -705,3 +705,7 @@ def home():
 
 
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
+
+
+from public_widget import router as public_widget_router
+app.include_router(public_widget_router)
