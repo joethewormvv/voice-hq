@@ -568,7 +568,7 @@ def speak(payload: Speech, request: Request):
     if voice == "default":
         voice = "Kore"
 
-    model = os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-lite-tts")
+    model = os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts")
     body = json.dumps({
         "model": model,
         "input": [{
