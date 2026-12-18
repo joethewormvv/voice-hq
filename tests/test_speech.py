@@ -47,7 +47,7 @@ class SpeechEndpointTests(unittest.TestCase):
         self.temp_dir.cleanup()
 
     def test_gemini_audio_is_requested_with_prebuilt_voice_and_wrapped_as_wav(self):
-        pcm = b"\\x00\\x00" * 2400
+        pcm = bytes([0, 0]) * 2400
         provider_payload = {
             "candidates": [{
                 "content": {
