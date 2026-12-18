@@ -100,7 +100,7 @@ button:disabled{opacity:.6}
 <select id="mode"><option value="inbound">Inbound simulation</option><option value="outbound">Outbound simulation</option></select>
 <label>Caller message</label>
 <textarea id="message" placeholder="Hi, I'd like to book an appointment..."></textarea>
-<div style="display:flex;gap:8px;flex-wrap:wrap"><button id="sendButton" onclick="send()">Send message</button><button id="micButton" onclick="toggleMic()">🎙 Talk to agent</button><button id="autoButton" onclick="toggleAuto()">Hands-free: Off</button><button id="newChatButton" onclick="newConversation()">New conversation</button></div>
+<div style="display:flex;gap:8px;flex-wrap:wrap"><button id="sendButton" onclick="send()">Send message</button><button id="micButton" onclick="toggleMic()">🎙 Talk to agent</button><button id="autoButton" onclick="toggleAuto()">Hands-free: Off</button><button id="liveVoiceButton" onclick="startLiveVoice()">Start natural live voice</button><button id="newChatButton" onclick="newConversation()">New conversation</button></div><p id="liveVoiceStatus" class="status muted" role="status">Live voice uses Gemini 4 Live when your Gemini key has free-tier access.</p>
 <h3>Agent response</h3>
 <div id="reply" aria-live="polite">Your response will appear here.</div>
 <p id="aiStatus" class="status muted">AI connection status will appear here.</p>
@@ -191,6 +191,105 @@ let handsFree = false;
 let browserVoice = null;
 let savedVoiceName = '';
 let conversationHistory = [];
+
+
+let liveSocket=null;
+let liveStream=null;
+let liveAudioContext=null;
+let liveProcessor=null;
+let liveSource=null;
+let livePlayhead=0;
+
+function pcm16FromFloat(samples, inputRate){
+  const ratio=inputRate/16000;
+  const outputLength=Math.floor(samples.length/ratio);
+  const output=new Int16Array(outputLength);
+  for(let i=0;i<outputLength;i++){
+    const start=Math.floor(i*ratio);
+    const end=Math.min(Math.floor((i+1)*ratio),samples.length);
+    let sum=0,count=0;
+    for(let j=start;j<end;j++){sum+=samples[j];count++;}
+    const value=count?sum/count:0;
+    output[i]=Math.max(-1,Math.min(1,value))*32767;
+  }
+  return output.buffer;
+}
+function playLivePcm(arrayBuffer){
+  if(!liveAudioContext)return;
+  const pcm=new Int16Array(arrayBuffer);
+  if(!pcm.length)return;
+  const audioBuffer=liveAudioContext.createBuffer(1,pcm.length,24000);
+  const channel=audioBuffer.getChannelData(0);
+  for(let i=0;i<pcm.length;i++)channel[i]=pcm[i]/32768;
+  const source=liveAudioContext.createBufferSource();
+  source.buffer=audioBuffer;
+  source.connect(liveAudioContext.destination);
+  const startAt=Math.max(livePlayhead,liveAudioContext.currentTime+0.03);
+  source.start(startAt);
+  livePlayhead=startAt+audioBuffer.duration;
+}
+async function stopLiveVoice(message='Live voice stopped.'){
+  if(liveProcessor){liveProcessor.onaudioprocess=null;liveProcessor.disconnect();liveProcessor=null;}
+  if(liveSource){liveSource.disconnect();liveSource=null;}
+  if(liveStream){liveStream.getTracks().forEach(track=>track.stop());liveStream=null;}
+  if(liveSocket){const socket=liveSocket;liveSocket=null;if(socket.readyState===WebSocket.OPEN||socket.readyState===WebSocket.CONNECTING)socket.close();}
+  if(liveAudioContext){const context=liveAudioContext;liveAudioContext=null;try{await context.close();}catch(e){}}
+  const button=document.getElementById('liveVoiceButton');
+  if(button){button.textContent='Start natural live voice';button.disabled=false;}
+  const status=document.getElementById('liveVoiceStatus');
+  if(status)status.textContent=message;
+}
+async function startLiveVoice(){
+  const button=document.getElementById('liveVoiceButton');
+  const status=document.getElementById('liveVoiceStatus');
+  if(liveSocket){await stopLiveVoice();return;}
+  button.disabled=true;status.textContent='Requesting microphone permission…';
+  try{
+    liveStream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+    liveAudioContext=new (window.AudioContext||window.webkitAudioContext)({sampleRate:16000});
+    await liveAudioContext.resume();
+    const protocol=location.protocol==='https:'?'wss:':'ws:';
+    liveSocket=new WebSocket(protocol+'//'+location.host+'/api/live');
+    liveSocket.binaryType='arraybuffer';
+    await new Promise((resolve,reject)=>{
+      const timeout=setTimeout(()=>reject(new Error('Live voice connection timed out.')),15000);
+      liveSocket.onopen=()=>{clearTimeout(timeout);resolve();};
+      liveSocket.onerror=()=>{clearTimeout(timeout);reject(new Error('Could not connect to the live voice service.'));};
+      liveSocket.onclose=event=>{clearTimeout(timeout);if(event.code!==1000)status.textContent=event.reason||'Live voice disconnected. Check Gemini model access and free-tier quota.';};
+    });
+    liveSocket.onmessage=event=>{
+      if(event.data instanceof ArrayBuffer){playLivePcm(event.data);return;}
+      if(event.data instanceof Blob){event.data.arrayBuffer().then(playLivePcm);return;}
+      try{
+        const data=JSON.parse(event.data);
+        if(data.type==='transcript'&&data.text){
+          const prefix=data.speaker==='You'?'You: ':'Agent: ';
+          const reply=document.getElementById('reply');
+          reply.textContent=(reply.textContent==='Your response will appear here.'?'':reply.textContent+'\n')+prefix+data.text;
+        }else if(data.type==='error'){
+          status.textContent=data.message+' Check that GEMINI_API_KEY is configured and that Gemini 4 Live is enabled for the key.';
+        }else if(data.type==='interrupted'){
+          livePlayhead=liveAudioContext?liveAudioContext.currentTime:0;
+        }
+      }catch(e){}
+    };
+    liveSocket.onclose=()=>{if(liveSocket)stopLiveVoice('Live voice disconnected.');};
+    liveSource=liveAudioContext.createMediaStreamSource(liveStream);
+    liveProcessor=liveAudioContext.createScriptProcessor(4096,1,1);
+    liveProcessor.onaudioprocess=event=>{
+      if(!liveSocket||liveSocket.readyState!==WebSocket.OPEN)return;
+      const pcm=pcm16FromFloat(event.inputBuffer.getChannelData(0),event.inputBuffer.sampleRate);
+      if(pcm.byteLength)liveSocket.send(pcm);
+    };
+    liveSource.connect(liveProcessor);
+    liveProcessor.connect(liveAudioContext.destination);
+    livePlayhead=liveAudioContext.currentTime;
+    button.textContent='Stop live voice';button.disabled=false;
+    status.textContent='Connected. Speak naturally; you can interrupt the receptionist.';
+  }catch(error){
+    await stopLiveVoice(error.message+' If the microphone was blocked, allow it in Chrome settings.');
+  }
+}
 
 function populateBrowserVoices(){
   // Keep the Gemini prebuilt voice choices in the selector.
