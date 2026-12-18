@@ -29,7 +29,7 @@ button:disabled{opacity:.6}
 <section class="hero">
 <h1>Voice HQ</h1>
 <div class="muted">Your business voice-agent control room</div>
-<p class="muted">Build and test your AI receptionist with free browser-based voice. No Twilio account or paid phone provider needed for these tests.</p>
+<p class="muted">Build and test your AI receptionist with browser-based voice. No Twilio account or phone provider is needed for browser testing.</p>
 <div id="serviceStatus" class="health" role="status" aria-live="polite">Checking AI connection…</div>
 </section>
 
@@ -79,7 +79,7 @@ button:disabled{opacity:.6}
 <option value="Sulafat">Sulafat — warm, gentle</option>
 <option value="Fenrir">Fenrir — lively, expressive</option>
 </select>
-<p class="muted">These are Gemini's built-in AI voices. Natural voice generation requires your existing Gemini API key and may use its available quota.</p>
+<p class="muted">These are Gemini's built-in AI voices. Natural voice generation uses your Gemini API key and may consume API quota.</p>
 <label>Greeting</label><textarea id="greeting"></textarea>
 <label>Instructions</label><textarea id="instructions"></textarea>
 <button id="saveButton" onclick="save()">Save agent</button>
@@ -242,7 +242,7 @@ async function checkHealth(){
     const data=await response.json();
     if(data.ai_configured){
       const provider=(data.ai_provider||'AI').toUpperCase();
-      el.innerHTML='<strong>AI key detected:</strong> '+provider+' · AI replies ready · Free browser voice playback';
+      el.innerHTML='<strong>AI key detected:</strong> '+provider+' · AI replies ready · Gemini natural voice available';
     }else{
       el.innerHTML='<strong>AI key not detected.</strong> Add GEMINI_API_KEY in Render → Environment, then redeploy.';
     }
@@ -257,6 +257,7 @@ async function load(){
     const agent=await response.json();
     if(agent.voice==='default' || !agent.voice) agent.voice='';
     savedVoiceName=agent.voice;
+    document.getElementById('voice').value=agent.voice || 'Kore';
     for(const key of ['business_name','agent_name','greeting','instructions','business_type','website','address','service_area','business_hours','services','faqs']){
       const field=document.getElementById(key);
       if(field) field.value=agent[key] ?? '';
