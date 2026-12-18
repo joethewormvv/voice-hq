@@ -80,6 +80,9 @@ button:disabled{opacity:.6}
 <option value="Fenrir">Fenrir — lively, expressive</option>
 </select>
 <p class="muted">These are Gemini's built-in AI voices. Natural voice generation uses your Gemini API key and may consume API quota.</p>
+<label>Custom voice personality</label>
+<textarea id="voice_style" maxlength="400" placeholder="Example: Warm, confident female receptionist in her 30s, natural Southern California accent, friendly and relaxed, clear pronunciation."></textarea>
+<p class="muted">Set a distinct delivery style for this business. This customizes speaking style with the selected Gemini voice; it does not clone a real person's voice.</p>
 <label>Greeting</label><textarea id="greeting"></textarea>
 <label>Instructions</label><textarea id="instructions"></textarea>
 <button id="saveButton" onclick="save()">Save agent</button>
@@ -258,7 +261,7 @@ async function load(){
     if(agent.voice==='default' || !agent.voice) agent.voice='';
     savedVoiceName=agent.voice;
     document.getElementById('voice').value=agent.voice || 'Kore';
-    for(const key of ['business_name','agent_name','greeting','instructions','business_type','website','address','service_area','business_hours','services','faqs']){
+    for(const key of ['business_name','agent_name','voice_style','greeting','instructions','business_type','website','address','service_area','business_hours','services','faqs']){
       const field=document.getElementById(key);
       if(field) field.value=agent[key] ?? '';
     }
@@ -272,7 +275,7 @@ async function save(){
   const button=document.getElementById('saveButton');
   button.disabled=true;
   const agent={};
-  ['business_name','agent_name','voice','greeting','instructions','business_type','website','address','service_area','business_hours','services','faqs'].forEach(k=>agent[k]=document.getElementById(k).value);
+  ['business_name','agent_name','voice','voice_style','greeting','instructions','business_type','website','address','service_area','business_hours','services','faqs'].forEach(k=>agent[k]=document.getElementById(k).value);
   try{
     const response=await fetch('/api/agent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(agent)});
     document.getElementById('saved').textContent=response.ok?'Agent settings saved.':'Save failed. Please try again.';
