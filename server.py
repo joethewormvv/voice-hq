@@ -99,6 +99,17 @@ def db():
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS sms_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            recipient TEXT NOT NULL,
+            message TEXT NOT NULL,
+            provider_message_id TEXT,
+            status TEXT NOT NULL DEFAULT 'sent',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
     columns = [row["name"] for row in conn.execute("PRAGMA table_info(calls)")]
     if "user_id" not in columns:
         conn.execute("ALTER TABLE calls ADD COLUMN user_id INTEGER REFERENCES users(id)")
@@ -117,6 +128,8 @@ def db():
     agent_columns = [row["name"] for row in conn.execute("PRAGMA table_info(agents)")]
     if "phone_number" not in agent_columns:
         conn.execute("ALTER TABLE agents ADD COLUMN phone_number TEXT DEFAULT ''")
+    if "vapi_phone_number" not in agent_columns:
+        conn.execute("ALTER TABLE agents ADD COLUMN vapi_phone_number TEXT DEFAULT ''")
     call_columns = [row["name"] for row in conn.execute("PRAGMA table_info(calls)")]
     if "call_uuid" not in call_columns:
         conn.execute("ALTER TABLE calls ADD COLUMN call_uuid TEXT")
@@ -205,6 +218,12 @@ class LeadStatus(BaseModel):
 
 class PhoneCall(BaseModel):
     to: str = Field(min_length=7, max_length=40)
+
+
+class SMSMessage(BaseModel):
+    to: str = Field(min_length=7, max_length=40)
+    message: str = Field(min_length=1, max_length=1200)
+    consent_confirmed: bool = False
 
 
 def stripe_request(path, form=None, method="POST"):
@@ -425,6 +444,162 @@ async def phone_config(request: Request):
     conn.commit()
     conn.close()
     return {"saved": True, "phone_number": number}
+
+
+@app.get("/api/vapi/status")
+def vapi_status(request: Request):
+    user_id = session_user(request)
+    conn = db()
+    row = conn.execute("SELECT vapi_phone_number FROM agents WHERE user_id=?", (user_id,)).fetchone()
+    conn.close()
+    return {
+        "provider": "vapi",
+        "phone_number": (row["vapi_phone_number"] or "") if row else "",
+        "server_url": phone_public_base(request) + "/api/vapi/server",
+        "ready": bool(row and row["vapi_phone_number"])
+    }
+
+
+@app.post("/api/vapi/config")
+async def vapi_config(request: Request):
+    user_id = session_user(request)
+    payload = await request.json()
+    number = str(payload.get("phone_number", "")).strip()
+    if number and (not number.startswith("+") or not number[1:].isdigit() or len(number) < 8 or len(number) > 16):
+        raise HTTPException(status_code=400, detail="Use an international phone number format, such as +12135551234.")
+    conn = db()
+    conn.execute("UPDATE agents SET vapi_phone_number=? WHERE user_id=?", (number, user_id))
+    conn.commit()
+    conn.close()
+    return {"saved": True, "phone_number": number}
+
+
+@app.post("/api/vapi/server")
+async def vapi_server(request: Request):
+    secret = os.getenv("VAPI_WEBHOOK_TOKEN")
+    if secret and request.headers.get("authorization", "") != "Bearer " + secret:
+        raise HTTPException(status_code=401, detail="Invalid Vapi webhook credential.")
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid Vapi event payload.")
+    message = payload.get("message", {}) if isinstance(payload, dict) else {}
+    event_type = message.get("type", "")
+    call = message.get("call", {}) or {}
+    phone_info = message.get("phoneNumber") or call.get("phoneNumber") or {}
+    called_number = str(phone_info.get("number", "") if isinstance(phone_info, dict) else phone_info).strip()
+    if not called_number:
+        called_number = str(call.get("phoneNumberNumber", "")).strip()
+    if event_type == "assistant-request":
+        conn = db()
+        row = conn.execute(
+            "SELECT user_id,business_name,agent_name,greeting,instructions,business_type,website,address,service_area,business_hours,services,faqs "
+            "FROM agents WHERE vapi_phone_number=?",
+            (called_number,)
+        ).fetchone()
+        conn.close()
+        if not row:
+            return {"error": "This phone number is not connected to a Voice HQ business yet."}
+        context = [
+            "Business: " + (row["business_name"] or "the business"),
+            "Business type: " + (row["business_type"] or "general"),
+            "Website: " + (row["website"] or "not provided"),
+            "Address: " + (row["address"] or "not provided"),
+            "Service area: " + (row["service_area"] or "not provided"),
+            "Hours: " + (row["business_hours"] or "not provided"),
+            "Services and approved pricing: " + (row["services"] or "not provided"),
+            "FAQs: " + (row["faqs"] or "not provided"),
+            "Business instructions: " + (row["instructions"] or "Be friendly and helpful.")
+        ]
+        system_prompt = (
+            "You are " + (row["agent_name"] or "Alex") + ", the natural, professional phone receptionist for this business. "
+            "Answer inbound callers only. Never place outbound calls. Be warm, concise, conversational, and accurate. "
+            "Ask one question at a time. Never invent prices, availability, policies, or services. "
+            "If you cannot answer, take a message and offer a follow-up. Do not claim an appointment is booked unless a booking tool confirms it. "
+            "If a caller asks for a text follow-up, collect the number and ask permission; do not send texts yourself. "
+            "Business context:\n" + "\n".join(context)
+        )
+        return {
+            "assistant": {
+                "name": (row["business_name"] or "Business") + " Receptionist",
+                "firstMessage": row["greeting"] or "Thanks for calling! How can I help you today?",
+                "model": {
+                    "provider": "google",
+                    "model": "gemini-2.5-flash",
+                    "messages": [{"role": "system", "content": system_prompt}]
+                },
+                "voice": {"provider": "vapi", "voiceId": "Elliot", "version": 2},
+                "transcriber": {"provider": "deepgram", "model": "nova-3", "language": "en"},
+                "maxDurationSeconds": 600
+            }
+        }
+    if event_type == "end-of-call-report":
+        transcript = (message.get("artifact") or {}).get("transcript") or message.get("transcript") or ""
+        if called_number and transcript:
+            conn = db()
+            row = conn.execute("SELECT user_id FROM agents WHERE vapi_phone_number=?", (called_number,)).fetchone()
+            if row:
+                conn.execute(
+                    "INSERT INTO calls (user_id,mode,transcript,call_uuid) VALUES (?,?,?,?)",
+                    (row["user_id"], "inbound", str(transcript)[:20000], call.get("id"))
+                )
+                conn.commit()
+            conn.close()
+    return {"received": True}
+
+
+@app.get("/api/sms/status")
+def sms_status(request: Request):
+    session_user(request)
+    return {
+        "provider": "telnyx",
+        "configured": bool(os.getenv("TELNYX_API_KEY") and os.getenv("TELNYX_FROM_NUMBER")),
+        "from_number": os.getenv("TELNYX_FROM_NUMBER", "")
+    }
+
+
+@app.post("/api/sms/send")
+def sms_send(payload: SMSMessage, request: Request):
+    user_id = session_user(request)
+    if not payload.consent_confirmed:
+        raise HTTPException(status_code=400, detail="Confirm that the customer explicitly agreed to receive this text before sending.")
+    destination = payload.to.strip()
+    if not destination.startswith("+") or not destination[1:].isdigit() or len(destination) < 8 or len(destination) > 16:
+        raise HTTPException(status_code=400, detail="Enter the recipient in international format, e.g. +12135551234.")
+    api_key = os.getenv("TELNYX_API_KEY")
+    sender = os.getenv("TELNYX_FROM_NUMBER")
+    if not api_key or not sender:
+        raise HTTPException(status_code=503, detail="SMS is not connected. Add TELNYX_API_KEY and TELNYX_FROM_NUMBER in Render Environment.")
+    text_body = payload.message.strip()
+    if not text_body:
+        raise HTTPException(status_code=400, detail="Enter a text message.")
+    if "reply stop" not in text_body.lower():
+        text_body += "\nReply STOP to opt out."
+    body = json.dumps({"from": sender, "to": destination, "text": text_body}).encode()
+    req = urllib.request.Request(
+        "https://api.telnyx.com/v2/messages",
+        data=body,
+        headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"},
+        method="POST"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as response:
+            result = json.loads(response.read().decode())
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode(errors="replace")[:500]
+        raise HTTPException(status_code=502, detail="Telnyx could not send the text: " + detail)
+    except urllib.error.URLError:
+        raise HTTPException(status_code=502, detail="Could not reach Telnyx.")
+    data = result.get("data", {}) if isinstance(result, dict) else {}
+    message_id = data.get("id")
+    conn = db()
+    conn.execute(
+        "INSERT INTO sms_messages (user_id,recipient,message,provider_message_id,status) VALUES (?,?,?,?,?)",
+        (user_id, destination, text_body, message_id, "accepted")
+    )
+    conn.commit()
+    conn.close()
+    return {"sent": True, "message_id": message_id, "message": "Text accepted by Telnyx."}
 
 
 @app.post("/api/phone/outbound")
