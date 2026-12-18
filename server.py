@@ -952,6 +952,15 @@ def home():
     return FileResponse(BASE / "static" / "index.html")
 
 
+@app.get("/service-worker.js")
+def service_worker():
+    return FileResponse(
+        BASE / "static" / "sw.js",
+        media_type="application/javascript",
+        headers={"Service-Worker-Allowed": "/"}
+    )
+
+
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 
 
