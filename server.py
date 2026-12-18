@@ -210,7 +210,7 @@ def billing_status(request: Request):
     ).fetchone()
     conn.close()
     return {
-        "configured": bool(os.getenv("STRIPE_SECRET_KEY") and os.getenv("STRIPE_PRICE_ID")),
+        "configured": bool(os.getenv("STRIPE_SECRET_KEY") and os.getenv("STRIPE_PRICE_ID") and os.getenv("STRIPE_WEBHOOK_SECRET")),
         "status": row["status"] if row else "inactive",
         "current_period_end": row["current_period_end"] if row else None,
         "cancel_at_period_end": bool(row["cancel_at_period_end"]) if row else False,
@@ -297,6 +297,11 @@ async def billing_webhook(request: Request):
     event_type = event.get("type", "")
     obj = event.get("data", {}).get("object", {})
     customer_id = obj.get("customer")
+    if event_type in ("charge.dispute.created", "radar.early_fraud_warning.created"):
+        charge_id = obj.get("charge")
+        if charge_id:
+            charge = stripe_request("charges/" + charge_id, method="GET")
+            customer_id = charge.get("customer")
     conn = db()
     if event_type in ("customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted"):
         status = obj.get("status", "inactive")
