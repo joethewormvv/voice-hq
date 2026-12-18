@@ -7,7 +7,8 @@ import urllib.parse
 from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
-from fastapi import FastAPI, HTTPException, Request, Response
+import asyncio
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -1001,6 +1002,147 @@ def speak(payload: Speech, request: Request):
         raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Voice generation failed: {type(exc).__name__}")
+
+
+@app.websocket("/api/live")
+async def live_voice(websocket: WebSocket):
+    """Authenticated browser microphone stream using the free-tier Gemini 4 Live model."""
+    try:
+        user_id = session_user(websocket)
+    except HTTPException:
+        await websocket.close(code=4401, reason="Please sign in.")
+        return
+
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        await websocket.close(code=4403, reason="Gemini API key is not configured.")
+        return
+
+    conn = db()
+    row = conn.execute(
+        "SELECT business_name,agent_name,voice,voice_style,greeting,instructions,business_type,website,address,service_area,business_hours,services,faqs FROM agents WHERE user_id=?",
+        (user_id,)
+    ).fetchone()
+    conn.close()
+    if not row:
+        await websocket.close(code=4404, reason="Business profile not found.")
+        return
+
+    voice = (row["voice"] or "Fola").strip()
+    if voice == "default":
+        voice = "Fola"
+    business_context = "\n".join([
+        "Business: " + (row["business_name"] or "the business"),
+        "Business type: " + (row["business_type"] or "general"),
+        "Website: " + (row["website"] or "not provided"),
+        "Address: " + (row["address"] or "not provided"),
+        "Service area: " + (row["service_area"] or "not provided"),
+        "Hours: " + (row["business_hours"] or "not provided"),
+        "Services and approved pricing: " + (row["services"] or "not provided"),
+        "FAQs: " + (row["faqs"] or "not provided"),
+        "Business instructions: " + (row["instructions"] or "Be friendly and helpful.")
+    ])
+    system_prompt = (
+        "You are " + (row["agent_name"] or "Alex") + ", the warm, natural, professional voice receptionist for "
+        + (row["business_name"] or "this business") + ". "
+        "You are answering an inbound customer conversation. Never place outbound calls. "
+        "Speak naturally and concisely, like a helpful human receptionist. Ask one question at a time. "
+        "Never invent prices, availability, policies, or services. Do not claim an appointment or transaction is confirmed. "
+        "If you cannot answer, offer to take a message. If a customer requests a text follow-up, collect their number "
+        "and ask permission; do not send a text yourself. Opening greeting: "
+        + (row["greeting"] or "Thanks for calling! How can I help you today?")
+        + "\n\nBusiness information:\n" + business_context
+    )
+
+    await websocket.accept()
+    try:
+        # Import lazily so the rest of Voice HQ still starts if the SDK is unavailable.
+        from google import genai
+        from google.genai import types
+
+        client = genai.Client(
+            api_key=api_key,
+            http_options={"api_version": "v1beta"}
+        )
+        config = types.LiveConnectConfig(
+            response_modalities=[types.Modality.AUDIO],
+            input_audio_transcription=types.AudioTranscriptionConfig(),
+            output_audio_transcription=types.AudioTranscriptionConfig(),
+            speech_config=types.SpeechConfig(
+                voice_config=types.VoiceConfig(
+                    prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice)
+                )
+            ),
+            system_instruction=types.Content(
+                parts=[types.Part(text=system_prompt)]
+            )
+        )
+
+        async with client.aio.live.connect(model="gemini-4-live", config=config) as session:
+            async def browser_to_gemini():
+                while True:
+                    audio_chunk = await websocket.receive_bytes()
+                    if audio_chunk:
+                        await session.send_realtime_input(
+                            audio=types.Blob(
+                                data=audio_chunk,
+                                mime_type="audio/pcm;rate=16000"
+                            )
+                        )
+
+            async def gemini_to_browser():
+                async for event in session.receive():
+                    content = event.server_content
+                    if not content:
+                        continue
+                    if content.interrupted:
+                        await websocket.send_json({"type": "interrupted"})
+                    if content.input_transcription:
+                        await websocket.send_json({
+                            "type": "transcript",
+                            "speaker": "You",
+                            "text": content.input_transcription.text or ""
+                        })
+                    if content.output_transcription:
+                        await websocket.send_json({
+                            "type": "transcript",
+                            "speaker": "Agent",
+                            "text": content.output_transcription.text or ""
+                        })
+                    if content.model_turn:
+                        for part in content.model_turn.parts:
+                            if part.inline_data and part.inline_data.data:
+                                audio_data = part.inline_data.data
+                                if isinstance(audio_data, str):
+                                    audio_data = __import__("base64").b64decode(audio_data)
+                                await websocket.send_bytes(audio_data)
+                    if content.turn_complete:
+                        await websocket.send_json({"type": "turn_complete"})
+
+            incoming = asyncio.create_task(browser_to_gemini())
+            outgoing = asyncio.create_task(gemini_to_browser())
+            done, pending = await asyncio.wait(
+                {incoming, outgoing},
+                return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            for task in done:
+                error = task.exception()
+                if error and not isinstance(error, WebSocketDisconnect):
+                    raise error
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        try:
+            await websocket.send_json({
+                "type": "error",
+                "message": "Live voice could not start: " + type(exc).__name__
+            })
+            await websocket.close(code=1011)
+        except Exception:
+            pass
 
 
 @app.post("/api/leads")
