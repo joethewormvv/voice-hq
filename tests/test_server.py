@@ -57,19 +57,17 @@ class VoiceHQTests(unittest.TestCase):
                     self.assertEqual(raised.exception.status_code, 400)
 
     @patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}, clear=False)
-    def test_speak_uses_documented_gemini_tts_generate_content_api(self):
+    def test_speak_uses_documented_gemini_tts_interactions_api(self):
         class TTSResponse(FakeResponse):
             def read(self):
                 return json.dumps({
-                    "candidates": [{
-                        "content": {
-                            "parts": [{
-                                "inlineData": {
-                                    "mimeType": "audio/wav",
-                                    "data": "ZmFrZS13YXY="
-                                }
-                            }]
-                        }
+                    "steps": [{
+                        "type": "model_output",
+                        "content": [{
+                            "type": "audio",
+                            "mime_type": "audio/wav",
+                            "data": "ZmFrZS13YXY="
+                        }]
                     }]
                 }).encode()
 
@@ -84,16 +82,17 @@ class VoiceHQTests(unittest.TestCase):
         self.assertEqual(result["mime_type"], "audio/wav")
         self.assertEqual(result["voice"], "Kore")
         outgoing = mocked.call_args.args[0]
-        self.assertEqual(
-            outgoing.full_url,
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent"
-        )
+        self.assertEqual(outgoing.full_url, "https://generativelanguage.googleapis.com/v1beta/interactions")
         self.assertEqual(outgoing.get_header("X-goog-api-key"), "test-key")
         payload = json.loads(outgoing.data.decode())
-        self.assertEqual(payload["generationConfig"]["responseModalities"], ["AUDIO"])
-        self.assertEqual(payload["generationConfig"]["speechConfig"]["voiceConfig"]["voice"], "Kore")
-        self.assertEqual(payload["contents"][0]["parts"][0]["text"], "Thanks for calling. How can I help?")
-        self.assertIn("not robotic", payload["contents"][0]["parts"][0]["speechMetadata"]["style"])
+        self.assertEqual(payload["model"], "gemini-3.8-flash-lite-tts")
+        self.assertEqual(payload["response_format"], {"type": "audio"})
+        self.assertEqual(payload["generation_config"]["speech_config"], [{"voice": "Kore"}])
+        spoken = payload["input"][0]["content"][0]
+        self.assertEqual(spoken["text"], "Thanks for calling. How can I help?")
+        self.assertEqual(spoken["annotations"][0]["type"], "speech_metadata")
+        self.assertIn("never robotic", spoken["annotations"][0]["style"])
+
 
     @patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}, clear=False)
     @patch("server.urllib.request.urlopen", return_value=FakeResponse())
