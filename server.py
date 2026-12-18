@@ -367,28 +367,30 @@ def speak(payload: Speech, request: Request):
     if voice == "default":
         voice = "Kore"
 
+    # Use Gemini's documented generateContent TTS endpoint. It returns a
+    # complete WAV file, which the browser can play without transcoding.
     model = os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-lite-tts")
-    # Gemini 3.8 TTS uses the Interactions API. Unary audio responses are WAV.
     body = json.dumps({
-        "model": model,
-        "input": [{
-            "type": "user_input",
-            "content": [{
-                "type": "text",
+        "contents": [{
+            "role": "user",
+            "parts": [{
                 "text": payload.text,
-                "annotations": [{
-                    "type": "speech_metadata",
-                    "style": "Warm, natural, friendly human conversation. Clear pronunciation, relaxed moderate pace, natural pauses, and confident helpful delivery. Never robotic."
-                }]
+                "speechMetadata": {
+                    "style": "Warm, natural, friendly human conversation. Clear pronunciation, relaxed moderate pace, natural pauses, and confident helpful delivery."
+                }
             }]
         }],
-        "response_format": {"type": "audio"},
-        "generation_config": {
-            "speech_config": [{"voice": voice}]
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {
+                "voiceConfig": {
+                    "voice": voice
+                }
+            }
         }
     }).encode()
     req = urllib.request.Request(
-        "https://generativelanguage.googleapis.com/v1beta/interactions",
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
         data=body,
         headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
         method="POST"
@@ -397,23 +399,20 @@ def speak(payload: Speech, request: Request):
         with urllib.request.urlopen(req, timeout=45) as response:
             result = json.loads(response.read().decode())
 
-        # SDKs expose output_audio; the REST API returns audio in model_output steps.
-        audio_data = (result.get("output_audio") or {}).get("data")
-        mime_type = (result.get("output_audio") or {}).get("mime_type", "audio/wav")
-        if not audio_data:
-            for step in result.get("steps", []):
-                if step.get("type") != "model_output":
-                    continue
-                for part in step.get("content", []):
-                    if part.get("type") == "audio" and part.get("data"):
-                        audio_data = part["data"]
-                        mime_type = part.get("mime_type", "audio/wav")
-                        break
-                if audio_data:
-                    break
-        if not audio_data:
-            raise HTTPException(status_code=502, detail="Gemini TTS returned no audio. Check model access and API quota.")
-        return {"audio": audio_data, "mime_type": mime_type, "voice": voice}
+        candidates = result.get("candidates") or []
+        parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
+        for part in parts:
+            inline = part.get("inlineData") or part.get("inline_data") or {}
+            audio_data = inline.get("data")
+            if audio_data:
+                return {
+                    "audio": audio_data,
+                    "mime_type": inline.get("mimeType") or inline.get("mime_type") or "audio/wav",
+                    "voice": voice
+                }
+        feedback = result.get("promptFeedback", {})
+        reason = feedback.get("blockReason") or "No audio returned by the TTS model."
+        raise HTTPException(status_code=502, detail=f"Gemini TTS returned no audio: {reason}")
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode(errors="replace")[:700]
         raise HTTPException(status_code=exc.code, detail=f"Gemini voice error: {detail}")
