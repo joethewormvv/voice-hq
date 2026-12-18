@@ -74,7 +74,7 @@ class SpeechEndpointTests(unittest.TestCase):
         with patch.object(server, "session_user", return_value=1):
             with patch.dict(os.environ, {
                 "GEMINI_API_KEY": "test-key",
-                "GEMINI_TTS_MODEL": "gemini-3.8-flash-lite-tts"
+                "GEMINI_TTS_MODEL": "gemini-3.8-flash-tts"
             }):
                 with patch.object(server.urllib.request, "urlopen", side_effect=fake_urlopen):
                     result = server.speak(server.Speech(text="Hello there."), Mock())
@@ -82,7 +82,7 @@ class SpeechEndpointTests(unittest.TestCase):
         request_body = json.loads(captured["request"].data.decode())
         self.assertEqual(captured["request"].full_url, "https://generativelanguage.googleapis.com/v1beta/interactions")
         self.assertEqual(captured["request"].get_header("X-goog-api-key"), "test-key")
-        self.assertEqual(request_body["model"], "gemini-3.8-flash-lite-tts")
+        self.assertEqual(request_body["model"], "gemini-3.8-flash-tts")
         self.assertEqual(request_body["input"][0]["content"][0]["text"], "Hello there.")
         self.assertIn("natural", request_body["input"][0]["content"][0]["annotations"][0]["style"])
         self.assertEqual(request_body["generation_config"]["speech_config"], [{"voice": "Kore"}])
