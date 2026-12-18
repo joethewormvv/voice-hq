@@ -39,3 +39,40 @@ uvicorn server:app --host 0.0.0.0 --port 10000
 ```
 
 The hosting platform should set the port as appropriate for its environment.
+
+
+## Business onboarding and customer management
+
+Each account has its own business profile, including business type, website, address, service area, operating hours, services and approved pricing, FAQs, greeting, voice, and receptionist instructions. This information is supplied to the AI when it answers customers. Leads can be tracked through new, contacted, qualified, closed, and lost stages and exported as CSV. Conversation history is saved per account.
+
+## Subscription billing
+
+Voice HQ includes Stripe Billing integration scaffolding:
+
+- Hosted Stripe Checkout for recurring subscriptions.
+- Stripe Customer Portal for payment methods and subscription management.
+- Signed webhook verification with a five-minute timestamp tolerance.
+- Local subscription status updates from subscription lifecycle and invoice events.
+- Payment-risk flags for disputes, refunds, and early fraud warnings.
+
+Configure these Render environment variables to activate billing:
+
+- `STRIPE_SECRET_KEY` — preferably a restricted key with only the required customer, checkout-session, and billing-portal permissions.
+- `STRIPE_PRICE_ID` — the recurring Price ID for the Voice HQ plan.
+- `STRIPE_WEBHOOK_SECRET` — signing secret for the webhook endpoint.
+- `APP_BASE_URL` — public app URL, for example `https://voice-hq-1.onrender.com`.
+
+Create a Stripe webhook endpoint at `/api/billing/webhook` and subscribe it to:
+
+- `customer.subscription.created`
+- `customer.subscription.updated`
+- `customer.subscription.deleted`
+- `invoice.paid`
+- `invoice.payment_failed`
+- `charge.dispute.created`
+- `charge.refunded`
+- `radar.early_fraud_warning.created`
+
+The webhook signing secret must match the endpoint's Stripe signing secret. Do not place secret keys in source control or in browser code. Test in a Stripe sandbox before switching to live payments. Configure Stripe Tax and registrations as required before collecting tax; enabling automatic tax without active registrations does not ensure tax is collected.
+
+Billing remains inactive until the Stripe environment variables, recurring Price, and webhook are configured in the Stripe account and hosting environment.
