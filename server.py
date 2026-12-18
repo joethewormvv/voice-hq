@@ -13,12 +13,18 @@ from pydantic import BaseModel, Field
 from typing import Literal
 
 BASE = Path(__file__).parent
-DB = Path(os.getenv("VOICE_HQ_DB", str(BASE / "voice_hq.db")))
+# Render persistent disks are mounted at /var/data. Prefer that mount automatically
+# when it exists; VOICE_HQ_DB remains the explicit override for other hosts.
+RENDER_DISK = Path("/var/data")
+DEFAULT_DB = (RENDER_DISK / "voice_hq.db") if RENDER_DISK.is_dir() else (BASE / "voice_hq.db")
+DB = Path(os.getenv("VOICE_HQ_DB", str(DEFAULT_DB)))
 app = FastAPI(title="Voice HQ")
 
 
 def db():
-    conn = sqlite3.connect(DB)
+    DB.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(DB, timeout=20)
+    conn.execute("PRAGMA busy_timeout=20000")
     conn.row_factory = sqlite3.Row
     conn.execute("""
         CREATE TABLE IF NOT EXISTS users (
@@ -333,14 +339,24 @@ async def billing_webhook(request: Request):
 
 @app.get("/api/health")
 def health():
+    storage_writable = False
+    try:
+        conn = db()
+        conn.execute("SELECT 1").fetchone()
+        conn.close()
+        storage_writable = True
+    except (OSError, sqlite3.Error):
+        storage_writable = False
     return {
-        "ok": True,
+        "ok": storage_writable,
         "service": "Voice HQ",
         "ai_configured": bool(os.getenv("GEMINI_API_KEY") or os.getenv("OPENAI_API_KEY")),
         "ai_provider": "gemini" if os.getenv("GEMINI_API_KEY") else ("openai" if os.getenv("OPENAI_API_KEY") else None),
         "browser_voice_available": True,
         "phone_calls_configured": False,
-        "phone_calls_note": "Browser voice testing works without a phone carrier. Real public phone numbers require a carrier."
+        "phone_calls_note": "Browser voice testing works without a phone carrier. Real public phone numbers require a carrier.",
+        "storage_writable": storage_writable,
+        "storage_mode": "render_persistent_disk" if str(DB).startswith("/var/data/") else "local_filesystem"
     }
 
 
