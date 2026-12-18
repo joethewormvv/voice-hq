@@ -201,6 +201,21 @@ class VoiceHQTests(unittest.TestCase):
             self.assertFalse(server.plivo_signature_valid(request, b"To=%2B12135551234"))
 
 
+    def test_pwa_manifest_is_valid_and_has_install_metadata(self):
+        manifest_path = Path(server.BASE) / "static" / "manifest.webmanifest"
+        icon_path = Path(server.BASE) / "static" / "icon.svg"
+        manifest = json.loads(manifest_path.read_text())
+        self.assertEqual(manifest["name"], "Voice HQ")
+        self.assertEqual(manifest["display"], "standalone")
+        self.assertTrue(icon_path.exists())
+        self.assertEqual(manifest["icons"][0]["src"], "/static/icon.svg")
+
+    def test_service_worker_is_served_with_root_scope_permission(self):
+        response = server.service_worker()
+        self.assertEqual(response.headers.get("service-worker-allowed"), "/")
+        self.assertEqual(response.media_type, "application/javascript")
+
+
 
 if __name__ == "__main__":
     unittest.main()
