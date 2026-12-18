@@ -57,13 +57,19 @@ class VoiceHQTests(unittest.TestCase):
                     self.assertEqual(raised.exception.status_code, 400)
 
     @patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}, clear=False)
-    def test_speak_uses_gemini_interactions_api_and_extracts_audio(self):
+    def test_speak_uses_generate_content_tts_api_and_extracts_audio(self):
         class TTSResponse(FakeResponse):
             def read(self):
                 return json.dumps({
-                    "steps": [{
-                        "type": "model_output",
-                        "content": [{"type": "audio", "data": "ZmFrZS13YXY=", "mime_type": "audio/wav"}]
+                    "candidates": [{
+                        "content": {
+                            "parts": [{
+                                "inlineData": {
+                                    "mimeType": "audio/wav",
+                                    "data": "ZmFrZS13YXY="
+                                }
+                            }]
+                        }
                     }]
                 }).encode()
 
@@ -76,12 +82,21 @@ class VoiceHQTests(unittest.TestCase):
 
         self.assertEqual(result["audio"], "ZmFrZS13YXY=")
         self.assertEqual(result["mime_type"], "audio/wav")
+        self.assertEqual(result["voice"], "Kore")
         outgoing = mocked.call_args.args[0]
-        self.assertEqual(outgoing.full_url, "https://generativelanguage.googleapis.com/v1beta/interactions")
+        self.assertEqual(
+            outgoing.full_url,
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent"
+        )
+        self.assertEqual(outgoing.get_header("X-goog-api-key"), "test-key")
         payload = json.loads(outgoing.data.decode())
-        self.assertEqual(payload["model"], "gemini-3.8-flash-lite-tts")
-        self.assertEqual(payload["generation_config"]["speech_config"], [{"voice": "Kore"}])
-        self.assertEqual(payload["input"][0]["content"][0]["text"], "Thanks for calling. How can I help?")
+        self.assertEqual(payload["generationConfig"]["responseModalities"], ["AUDIO"])
+        self.assertEqual(payload["generationConfig"]["speechConfig"]["voiceConfig"]["voice"], "Kore")
+        self.assertEqual(
+            payload["contents"][0]["parts"][0]["text"],
+            "Thanks for calling. How can I help?"
+        )
+        self.assertIn("Warm, natural", payload["contents"][0]["parts"][0]["speechMetadata"]["style"])
 
     @patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}, clear=False)
     @patch("server.urllib.request.urlopen", return_value=FakeResponse())
