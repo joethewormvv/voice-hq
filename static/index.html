@@ -122,20 +122,10 @@ button:disabled{opacity:.6}
 
 <div style="display:flex;justify-content:flex-end"><button onclick="signOut()">Sign out</button></div>
 <section class="card" style="margin-top:16px" id="phonePanel">
-<h2>Real phone calls</h2>
-<p class="muted">Connect a Plivo voice number to receive real calls and place outbound calls. This is separate from the browser demo.</p>
-<div id="phoneStatus" class="health">Checking phone connection…</div>
-<label>Plivo phone number (international format)</label>
-<input id="phoneNumber" type="tel" placeholder="+12135551234" autocomplete="tel">
-<button type="button" id="savePhoneButton" onclick="savePhoneNumber()">Save phone number</button>
-<label>Inbound answer webhook URL — paste this into your Plivo number's Application settings</label>
-<input id="inboundWebhook" readonly>
-<button type="button" onclick="copyInboundWebhook()">Copy inbound webhook</button>
-<label>Test outbound call — destination number</label>
-<input id="outboundNumber" type="tel" placeholder="+12135551234">
-<button type="button" id="outboundButton" onclick="makeOutboundCall()">Call this number</button>
-<p class="muted" id="phoneMessage" role="status">Plivo credentials are added privately in Render Environment. Never paste your Auth Token into this page or chat.</p>
-<p class="muted">Plivo account signup currently includes $10 trial credits without a credit card. A US local number is listed at $0.50/month and calls are usage-priced; service stops when trial credit runs out unless you add billing. Trial and account restrictions apply.</p>
+<h2>Phone service</h2>
+<div class="health"><strong>Status:</strong> Public phone calling is not connected.</div>
+<p class="muted">The $0 Voice HQ setup supports live browser voice and the website receptionist widget. These let customers speak with the agent through a browser, but they do not create a public telephone number or call ordinary phone lines.</p>
+<p class="muted">Inbound and outbound phone-network calling needs a carrier and usage credits. No carrier has been activated, and this app will not start a paid phone service automatically.</p>
 </section>
 
 <section class="card" style="margin-top:16px">
@@ -525,7 +515,6 @@ async function savePhoneNumber(){
     const data=await response.json();
     if(!response.ok) throw new Error(data.detail || 'Could not save phone number.');
     message.textContent='Phone number saved. Set the inbound webhook in Plivo to receive calls.';
-    await loadPhoneStatus();
   }catch(error){message.textContent=error.message;}
   finally{button.disabled=false;}
 }
