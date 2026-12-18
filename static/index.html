@@ -187,11 +187,8 @@ function setupRecognition(){
   recognition.onresult=async event=>{
     const spoken=event.results[event.results.length-1][0].transcript;
     document.getElementById('message').value=spoken;
-    await send();
-    if(handsFree){
-      await speakResponse(document.getElementById('reply').textContent);
-      if(handsFree) setTimeout(()=>{try{recognition.start();}catch(e){}},450);
-    }
+    await send(true);
+    if(handsFree) setTimeout(()=>{try{recognition.start();}catch(e){}},450);
   };
   recognition.onerror=event=>{document.getElementById('aiStatus').textContent='Microphone: '+event.error+'. Check browser microphone permission.';};
   recognition.onend=()=>{listening=false;document.getElementById('micButton').textContent='🎙 Talk to agent';};
@@ -282,7 +279,7 @@ async function save(){
   }catch(e){document.getElementById('saved').textContent='Could not reach the server.';}
   finally{button.disabled=false;}
 }
-async function send(){
+async function send(speakReply=false){
   const message=document.getElementById('message').value.trim();
   if(!message) return;
   const button=document.getElementById('sendButton');
@@ -295,6 +292,7 @@ async function send(){
     conversationHistory.push({role:'user',content:message},{role:'assistant',content:data.reply});
     conversationHistory=conversationHistory.slice(-12);
     document.getElementById('reply').textContent=data.reply;
+    if(speakReply) await speakResponse(data.reply);
     const status={
       connected:'Live AI connected',
       not_configured:'The server did not detect an AI key. Check GEMINI_API_KEY in Render.',
