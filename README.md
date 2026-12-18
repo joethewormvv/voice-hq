@@ -27,9 +27,15 @@ For AI-generated responses and optional Gemini natural speech, configure a provi
 
 Never commit API keys to this repository or paste them into chat. If no key is configured, the app can still demonstrate browser speech playback, but it cannot generate genuine AI replies.
 
-## Real phone calls (Plivo)
+## Phone service status
 
-Voice HQ now includes a Plivo Voice API integration for real inbound and outbound calls:
+The current zero-cost setup supports browser voice and the website receptionist widget. These use a browser microphone and speaker; they do **not** provide a public telephone number or connect to ordinary mobile/landline networks.
+
+A Plivo integration is present in the backend for a future paid-carrier deployment. It is inactive unless `PLIVO_AUTH_ID`, `PLIVO_AUTH_TOKEN`, and a voice-enabled number are configured. Phone numbers and call minutes are carrier services and may incur charges. Voice HQ does not activate a paid phone service automatically.
+
+Vapi currently offers one US inbound number without a saved payment method, but that number is inbound-only and call/model usage consumes prepaid credits. It is not integrated into this repository. See [Vapi free-number documentation](https://docs.vapi.ai/free-telephony) and [Vapi pricing](https://vapi.ai/pricing). Do not describe this as permanently free calling.
+
+The existing Plivo endpoints are:
 
 - `POST /api/phone/outbound` starts an outbound call for the signed-in business.
 - `POST /api/phone/inbound` is the inbound Plivo answer webhook.
@@ -38,17 +44,11 @@ Voice HQ now includes a Plivo Voice API integration for real inbound and outboun
 - `GET /api/phone/status` reports provider credentials and the saved business number.
 - Plivo V3 webhook signatures are verified before call instructions or caller speech are processed.
 
-To activate real calls:
+These endpoints are not active in the current $0 deployment. A production PSTN launch still needs a chosen carrier, a provisioned number, usage budget, call consent/recording controls, carrier event callbacks, monitoring, and load/security testing.
 
-1. Create a Plivo US account and obtain its Auth ID and Auth Token.
-2. Add `PLIVO_AUTH_ID`, `PLIVO_AUTH_TOKEN`, and `APP_BASE_URL=https://voice-hq-1.onrender.com` as private Render environment variables. Never expose the Auth Token in browser code.
-3. Obtain a voice-enabled Plivo phone number, then save it in Voice HQ's **Real phone calls** section in E.164 format (for example, `+12135551234`).
-4. In Plivo, configure the number's Voice Application answer URL as `https://voice-hq-1.onrender.com/api/phone/inbound` using POST.
-5. Use the Voice HQ outbound-call control to place a test call to a number you control.
+## Install Voice HQ on Android
 
-Plivo currently advertises $10 in introductory credits without requiring a credit card at signup, subject to account eligibility and trial restrictions. This is a limited trial, not permanently free telephony. US local number rental and inbound/outbound calls are billed separately after credits are used; check Plivo's current rates before continuing paid use. Browser voice testing remains available without a carrier.
-
-This integration is a functional first PSTN path, not yet a production-grade phone platform. Before selling it, add call recording/consent controls, carrier event callbacks and retry handling, stronger tenant onboarding, operational monitoring, and load/security testing.
+Voice HQ includes a web app manifest, icon, and service worker. On a supported browser, use the browser's **Install app** or **Add to Home screen** option when available. The app shell can be cached for faster reopening; account data, AI responses, and voice services still require an internet connection.
 
 ## Deployment
 
