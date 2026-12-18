@@ -84,7 +84,7 @@ class SpeechEndpointTests(unittest.TestCase):
         self.assertEqual(captured["request"].get_header("X-goog-api-key"), "test-key")
         self.assertEqual(request_body["model"], "gemini-3.8-flash-lite-tts")
         self.assertEqual(request_body["input"][0]["content"][0]["text"], "Hello there.")
-        self.assertIn("never robotic", request_body["input"][0]["content"][0]["annotations"][0]["style"])
+        self.assertIn("natural", request_body["input"][0]["content"][0]["annotations"][0]["style"])
         self.assertEqual(request_body["generation_config"]["speech_config"], [{"voice": "Kore"}])
         self.assertEqual(request_body["response_format"], {"type": "audio"})
         self.assertEqual(captured["timeout"], 45)
