@@ -27,9 +27,28 @@ For AI-generated responses and optional Gemini natural speech, configure a provi
 
 Never commit API keys to this repository or paste them into chat. If no key is configured, the app can still demonstrate browser speech playback, but it cannot generate genuine AI replies.
 
-## Real phone calls
+## Real phone calls (Plivo)
 
-The current project does **not** provide public telephone numbers or connect to the public telephone network. Real inbound/outbound PSTN calls require a carrier, SIP trunk, or hosted telephony provider; open-source PBX software alone does not provide free phone numbers or free call termination. No paid telephony provider is required for browser-based testing.
+Voice HQ now includes a Plivo Voice API integration for real inbound and outbound calls:
+
+- `POST /api/phone/outbound` starts an outbound call for the signed-in business.
+- `POST /api/phone/inbound` is the inbound Plivo answer webhook.
+- `GET /api/phone/answer` supplies call instructions for outbound calls.
+- `POST /api/phone/input` receives Plivo speech recognition and sends the transcript to the business's Gemini/OpenAI agent.
+- `GET /api/phone/status` reports provider credentials and the saved business number.
+- Plivo V3 webhook signatures are verified before call instructions or caller speech are processed.
+
+To activate real calls:
+
+1. Create a Plivo US account and obtain its Auth ID and Auth Token.
+2. Add `PLIVO_AUTH_ID`, `PLIVO_AUTH_TOKEN`, and `APP_BASE_URL=https://voice-hq-1.onrender.com` as private Render environment variables. Never expose the Auth Token in browser code.
+3. Obtain a voice-enabled Plivo phone number, then save it in Voice HQ's **Real phone calls** section in E.164 format (for example, `+12135551234`).
+4. In Plivo, configure the number's Voice Application answer URL as `https://voice-hq-1.onrender.com/api/phone/inbound` using POST.
+5. Use the Voice HQ outbound-call control to place a test call to a number you control.
+
+Plivo currently advertises $10 in introductory credits without requiring a credit card at signup, subject to account eligibility and trial restrictions. This is a limited trial, not permanently free telephony. US local number rental and inbound/outbound calls are billed separately after credits are used; check Plivo's current rates before continuing paid use. Browser voice testing remains available without a carrier.
+
+This integration is a functional first PSTN path, not yet a production-grade phone platform. Before selling it, add call recording/consent controls, carrier event callbacks and retry handling, stronger tenant onboarding, operational monitoring, and load/security testing.
 
 ## Deployment
 
