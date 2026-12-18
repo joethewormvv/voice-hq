@@ -454,7 +454,7 @@ def phone_prompt_xml(user_id, call_uuid, prompt):
     return plivo_xml(
         f'<Response><GetInput action="{safe_action}" method="POST" inputType="speech" '
         f'speechModel="phone_call" language="en-US" executionTimeout="25" speechEndTimeout="5" '
-        f'finishOnKey="#" redirect="true"><Speak>{safe_prompt}</Speak></GetInput>'
+        f'redirect="true"><Speak>{safe_prompt}</Speak></GetInput>'
         f'<Speak>Sorry, I did not hear anything. Please call again. Goodbye.</Speak><Hangup/></Response>'
     )
 
