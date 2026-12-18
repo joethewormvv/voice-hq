@@ -132,5 +132,16 @@ class VoiceHQTests(unittest.TestCase):
         self.assertEqual(roles, ["user", "model", "user"])
 
 
+
+    def test_health_reports_database_writability_and_storage_mode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(server, "DB", Path(directory) / "voice_hq_test.db"):
+                result = server.health()
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["storage_writable"])
+        self.assertEqual(result["storage_mode"], "local_filesystem")
+
+
+
 if __name__ == "__main__":
     unittest.main()
