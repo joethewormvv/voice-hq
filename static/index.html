@@ -104,6 +104,18 @@ button:disabled{opacity:.6}
 </section>
 </div>
 
+<section class="card" style="margin-top:16px">
+<h2>Put your AI receptionist on your website</h2>
+<p class="muted">Add this one-line embed to your website. Visitors can open a chat panel, type or speak, and hear the receptionist reply. This is browser-based—not a public telephone number.</p>
+<label>Website embed code</label>
+<textarea id="widgetCode" rows="3" readonly placeholder="Loading your secure website code…"></textarea>
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+<button type="button" onclick="copyWidgetCode()">Copy embed code</button>
+<button type="button" onclick="rotateWidgetCode()">Create new code</button>
+</div>
+<p id="widgetStatus" class="muted" role="status">Your website code is private to this business account.</p>
+</section>
+
 <div style="display:flex;justify-content:flex-end"><button onclick="signOut()">Sign out</button></div>
 <section class="card" style="margin-top:16px">
 <h2>Plan and billing</h2>
@@ -234,6 +246,33 @@ function applyBusinessPreset(){
   document.getElementById('instructions').value=preset.instructions;
   document.getElementById('saved').textContent='Template loaded. Review it, then tap Save agent.';
 }
+async function loadWidgetCode(){
+  const field=document.getElementById('widgetCode');
+  if(!field)return;
+  try{
+    const r=await fetch('/api/widget/key');
+    const d=await r.json();
+    if(!r.ok)throw new Error(d.detail||'Could not load website code');
+    field.value=d.script;
+    document.getElementById('widgetStatus').textContent='Embed code ready. Paste it just before the closing </body> tag on your website.';
+  }catch(e){field.value='';document.getElementById('widgetStatus').textContent='Sign in to generate your website embed code.';}
+}
+async function copyWidgetCode(){
+  const field=document.getElementById('widgetCode');
+  if(!field.value){await loadWidgetCode();}
+  if(!field.value)return;
+  try{await navigator.clipboard.writeText(field.value);document.getElementById('widgetStatus').textContent='Copied. Paste the code into your website.';}
+  catch(e){field.focus();field.select();document.getElementById('widgetStatus').textContent='Code selected. Use Copy from your phone menu.';}
+}
+async function rotateWidgetCode(){
+  if(!confirm('Replace the existing embed code? The old website widget will stop working.'))return;
+  const r=await fetch('/api/widget/key/rotate',{method:'POST'});
+  const d=await r.json();
+  if(!r.ok){document.getElementById('widgetStatus').textContent=d.detail||'Could not create new code.';return;}
+  document.getElementById('widgetCode').value=d.script;
+  document.getElementById('widgetStatus').textContent='New code created. Replace the old code on your website.';
+}
+
 async function checkHealth(){
   const el=document.getElementById('serviceStatus');
   try{
@@ -263,6 +302,7 @@ async function load(){
       if(field) field.value=agent[key] ?? '';
     }
     populateBrowserVoices();
+    loadWidgetCode();
     refresh();
   }catch(e){
     document.getElementById('saved').textContent='Could not load settings. Refresh and try again.';
