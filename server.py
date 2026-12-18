@@ -368,7 +368,7 @@ def chat(payload: Chat, request: Request):
     user_id = session_user(request)
     conn = db()
     agent = conn.execute(
-        "SELECT business_name,agent_name,greeting,instructions FROM agents WHERE user_id=?",
+        "SELECT business_name,agent_name,greeting,instructions,business_type,website,address,service_area,business_hours,services,faqs FROM agents WHERE user_id=?",
         (user_id,)
     ).fetchone()
     reply, ai_status = generate_reply(agent, payload.message, payload.mode, payload.history)
