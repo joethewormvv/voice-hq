@@ -8,6 +8,7 @@ from fastapi import HTTPException, Request
 from unittest.mock import patch
 
 import server
+import public_widget
 
 
 class FakeResponse:
@@ -26,6 +27,38 @@ class FakeResponse:
 
 
 class VoiceHQTests(unittest.TestCase):
+    def test_widget_key_returns_direct_customer_link_and_embed_code(self):
+        request = Request({
+            "type": "http", "method": "GET", "scheme": "https",
+            "server": ("voice-hq.example", 443), "path": "/api/widget/key",
+            "headers": [(b"host", b"voice-hq.example")], "query_string": b""
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(server, "DB", Path(directory) / "voice_hq_test.db"):
+                with patch.object(public_widget, "db", server.db):
+                    with patch.object(public_widget, "session_user", return_value=7):
+                        result = public_widget.widget_key(request)
+        self.assertTrue(result["url"].startswith("https://voice-hq.example/widget/"))
+        self.assertIn(result["widget_id"], result["url"])
+        self.assertIn("static/widget.js", result["script"])
+
+    def test_public_receptionist_page_is_mobile_ready_and_rejects_unknown_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(server, "DB", Path(directory) / "voice_hq_test.db"):
+                with patch.object(public_widget, "db", server.db):
+                    conn = server.db()
+                    conn.execute("CREATE TABLE IF NOT EXISTS widget_keys (user_id INTEGER PRIMARY KEY, widget_id TEXT UNIQUE NOT NULL)")
+                    conn.execute("INSERT INTO widget_keys(user_id,widget_id) VALUES (?,?)", (7, "valid-public-token"))
+                    conn.commit()
+                    conn.close()
+                    page = public_widget.widget_frame("valid-public-token")
+                    self.assertIn("viewport-fit=cover", page.body.decode())
+                    self.assertIn("aria-live", page.body.decode())
+                    self.assertIn("SpeechRecognition", page.body.decode())
+                    with self.assertRaises(HTTPException) as error:
+                        public_widget.widget_frame("unknown-token")
+                    self.assertEqual(error.exception.status_code, 404)
+
     def test_password_hash_uses_salt_and_verifies(self):
         first = server.password_hash("a-strong-test-password")
         second = server.password_hash("a-strong-test-password")
