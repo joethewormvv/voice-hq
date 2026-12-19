@@ -29,30 +29,36 @@ Never commit API keys to this repository or paste them into chat. If no key is c
 
 ## Phone service status
 
-Voice HQ is configured for **inbound phone calls only** through Vapi and **outbound SMS follow-ups only** through Telnyx. Outbound phone calls are not part of the user-facing phone workflow.
+The intended phone setup is **Bandwidth inbound calls only** and **Bandwidth outbound SMS only**. Voice HQ does not place outbound phone calls. Bandwidth Build provides limited trial credits; it is not a promise of permanently free phone or messaging service. Messages may be limited to US/Canada recipients and available credits, and production messaging may require registration.
 
-### Vapi inbound calls
-
-- Voice HQ exposes POST /api/vapi/server as the Vapi Server URL.
-- Save the Vapi-managed US number in the signed-in business workspace using the Phone service panel.
-- In Vapi, create one free US Vapi number. Leave its Assistant unassigned, then set the number's Server URL to the URL shown in Voice HQ.
-- Vapi sends an assistant-request; Voice HQ returns a transient assistant built from the business profile, greeting, services, FAQs, and instructions.
-- The current default phone voice is Vapi Elliot V2, with Google Gemini 2.5 Flash as the model and Deepgram Nova 3 as the transcriber.
-- Vapi's number can be provisioned without a payment method, but call minutes and AI usage are billable. A free number does not mean free calls.
-- Optional webhook authentication: set VAPI_WEBHOOK_TOKEN in Render and configure the matching Bearer Token credential on the Vapi Server URL.
-
-### Telnyx outbound SMS
+### Bandwidth inbound voice
 
 Set these Render environment variables:
 
-- TELNYX_API_KEY — Telnyx API key.
-- TELNYX_FROM_NUMBER — an SMS-enabled Telnyx number in E.164 format.
+- `BANDWIDTH_ACCOUNT_ID` — Bandwidth account ID.
+- `BANDWIDTH_APPLICATION_ID` — Voice application ID assigned to the Bandwidth number.
+- `APP_BASE_URL` — public Voice HQ URL.
 
-Voice HQ exposes GET /api/sms/status and authenticated POST /api/sms/send. Sending requires an explicit consent_confirmed value and the UI requires the operator to confirm the customer's opt-in. Outbound messages append STOP opt-out wording when it is not already present. US business messaging may require A2P 10DLC registration or toll-free verification; complete the applicable carrier registration before sending production traffic. Number rental, SMS usage, and carrier fees are paid services.
+Set the Bandwidth Voice application's **Call Initiated Callback URL** to:
 
-### Legacy Plivo code
+`https://voice-hq-1.onrender.com/api/bandwidth/voice/initiate`
 
-Older Plivo inbound webhook helpers remain in the backend for compatibility. The Plivo outbound-call endpoint has been removed; outbound calling is not part of the Vapi + Telnyx setup. Do not configure Plivo for this setup.
+The callback must use POST and return Bandwidth XML (BXML). Voice HQ handles the initiate and speech Gather callbacks, looks up the business by the saved phone number, and uses the existing AI reply engine. Save the Bandwidth number in the signed-in Voice HQ business workspace.
+
+### Bandwidth outbound SMS
+
+Set these Render environment variables:
+
+- `BANDWIDTH_CLIENT_ID` — OAuth API credential client ID.
+- `BANDWIDTH_CLIENT_SECRET` — OAuth API credential client secret.
+- `BANDWIDTH_MESSAGING_APPLICATION_ID` — Messaging application ID associated with the sender number.
+- `BANDWIDTH_FROM_NUMBER` — optional; if omitted, Voice HQ uses the saved phone number.
+
+Voice HQ obtains an OAuth 2.0 client-credentials token and sends SMS through the Bandwidth Build prepaid endpoint. Sending requires explicit customer consent and appends STOP opt-out wording when it is not already present. Bandwidth Build trial messaging has credit, destination, sender-number, opt-out, and rate-limit restrictions. A 402 response means there are not enough credits. Never commit client secrets to the repository or paste them into chat.
+
+### Legacy provider compatibility
+
+The previous Plivo inbound and Telnyx SMS integrations remain as fallback code when Bandwidth is not configured. Vapi support also remains available. Do not configure a paid provider unless the account owner explicitly chooses it.
 
 ## Install Voice HQ on Android
 
