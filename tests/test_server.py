@@ -213,6 +213,49 @@ class VoiceHQTests(unittest.TestCase):
         self.assertFalse(result["outbound_calls_enabled"])
 
 
+    def test_sms_status_does_not_name_a_provider_without_credentials(self):
+        request = Request({"type": "http", "method": "GET", "path": "/", "headers": [], "query_string": b""})
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(server, "DB", Path(directory) / "voice_hq_test.db"):
+                with patch.object(server, "session_user", return_value=1):
+                    with patch.dict(os.environ, {}, clear=True):
+                        result = server.sms_status(request)
+        self.assertIsNone(result["provider"])
+        self.assertFalse(result["configured"])
+        self.assertEqual(result["from_number"], "")
+        self.assertEqual(result["note"], "No SMS provider is configured.")
+
+    def test_sms_status_reports_telnyx_only_when_credentials_and_number_exist(self):
+        request = Request({"type": "http", "method": "GET", "path": "/", "headers": [], "query_string": b""})
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(server, "DB", Path(directory) / "voice_hq_test.db"):
+                with patch.object(server, "session_user", return_value=1):
+                    with patch.dict(os.environ, {
+                        "TELNYX_API_KEY": "test-key",
+                        "TELNYX_FROM_NUMBER": "+12135551234"
+                    }, clear=True):
+                        result = server.sms_status(request)
+        self.assertEqual(result["provider"], "telnyx")
+        self.assertTrue(result["configured"])
+        self.assertEqual(result["from_number"], "+12135551234")
+
+    def test_sms_status_reports_bandwidth_and_requires_a_sending_number(self):
+        request = Request({"type": "http", "method": "GET", "path": "/", "headers": [], "query_string": b""})
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(server, "DB", Path(directory) / "voice_hq_test.db"):
+                with patch.object(server, "session_user", return_value=1):
+                    with patch.dict(os.environ, {
+                        "BANDWIDTH_ACCOUNT_ID": "test-account",
+                        "BANDWIDTH_CLIENT_ID": "test-client",
+                        "BANDWIDTH_CLIENT_SECRET": "test-secret",
+                        "BANDWIDTH_MESSAGING_APPLICATION_ID": "test-app"
+                    }, clear=True):
+                        result = server.sms_status(request)
+        self.assertEqual(result["provider"], "bandwidth")
+        self.assertFalse(result["configured"])
+        self.assertEqual(result["from_number"], "")
+        self.assertIn("no sending number", result["note"])
+
     def test_plivo_signature_validation_accepts_signed_webhook(self):
         import base64
         import hashlib
