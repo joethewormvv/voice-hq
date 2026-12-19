@@ -44,7 +44,7 @@ def widget_key(request: Request):
         token = row["widget_id"]
     conn.close()
     base = str(request.base_url).rstrip("/")
-    return {"widget_id": token, "script": f'<script src="{base}/static/widget.js" data-widget="{token}" defer></script>'}
+    return {"widget_id": token, "url": f"{base}/widget/{token}", "script": f'<script src="{base}/static/widget.js" data-widget="{token}" defer></script>'}
 
 @router.post("/api/widget/key/rotate")
 def rotate_widget_key(request: Request):
@@ -56,7 +56,7 @@ def rotate_widget_key(request: Request):
     conn.commit()
     conn.close()
     base = str(request.base_url).rstrip("/")
-    return {"widget_id": token, "script": f'<script src="{base}/static/widget.js" data-widget="{token}" defer></script>'}
+    return {"widget_id": token, "url": f"{base}/widget/{token}", "script": f'<script src="{base}/static/widget.js" data-widget="{token}" defer></script>'}
 
 @router.get("/widget/{widget_id}", response_class=HTMLResponse)
 def widget_frame(widget_id: str):
