@@ -422,11 +422,23 @@ def phone_status(request: Request):
     row = conn.execute("SELECT phone_number FROM agents WHERE user_id=?", (user_id,)).fetchone()
     conn.close()
     bandwidth_ready = bool(os.getenv("BANDWIDTH_ACCOUNT_ID") and os.getenv("BANDWIDTH_APPLICATION_ID"))
+    bandwidth_sms_ready = bool(
+        os.getenv("BANDWIDTH_CLIENT_ID")
+        and os.getenv("BANDWIDTH_CLIENT_SECRET")
+        and os.getenv("BANDWIDTH_MESSAGING_APPLICATION_ID")
+    )
+    plivo_ready = bool(os.getenv("PLIVO_AUTH_ID") and os.getenv("PLIVO_AUTH_TOKEN"))
+    provider = "bandwidth" if bandwidth_ready else ("plivo" if plivo_ready else None)
+    inbound_webhook = (
+        phone_public_base(request) + "/api/bandwidth/voice/initiate" if bandwidth_ready
+        else (phone_public_base(request) + "/api/phone/inbound" if plivo_ready else None)
+    )
     return {
-        "provider": "bandwidth" if bandwidth_ready else "plivo",
-        "configured": bandwidth_ready or bool(os.getenv("PLIVO_AUTH_ID") and os.getenv("PLIVO_AUTH_TOKEN")),
+        "provider": provider,
+        "configured": bandwidth_ready or plivo_ready,
         "phone_number": (row["phone_number"] or "") if row else "",
-        "inbound_webhook": phone_public_base(request) + ("/api/bandwidth/voice/initiate" if bandwidth_ready else "/api/phone/inbound"),
+        "inbound_webhook": inbound_webhook,
+        "sms_outbound_configured": bandwidth_sms_ready,
         "outbound_calls_enabled": False
     }
 
