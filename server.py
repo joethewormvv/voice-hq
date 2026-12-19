@@ -421,11 +421,13 @@ def phone_status(request: Request):
     conn = db()
     row = conn.execute("SELECT phone_number FROM agents WHERE user_id=?", (user_id,)).fetchone()
     conn.close()
+    bandwidth_ready = bool(os.getenv("BANDWIDTH_ACCOUNT_ID") and os.getenv("BANDWIDTH_APPLICATION_ID"))
     return {
-        "provider": "plivo",
-        "configured": bool(os.getenv("PLIVO_AUTH_ID") and os.getenv("PLIVO_AUTH_TOKEN")),
+        "provider": "bandwidth" if bandwidth_ready else "plivo",
+        "configured": bandwidth_ready or bool(os.getenv("PLIVO_AUTH_ID") and os.getenv("PLIVO_AUTH_TOKEN")),
         "phone_number": (row["phone_number"] or "") if row else "",
-        "inbound_webhook": phone_public_base(request) + "/api/phone/inbound"
+        "inbound_webhook": phone_public_base(request) + ("/api/bandwidth/voice/initiate" if bandwidth_ready else "/api/phone/inbound"),
+        "outbound_calls_enabled": False
     }
 
 
@@ -698,6 +700,124 @@ async def phone_input(request: Request, user_id: int, call_uuid: str = ""):
         reply = "I'm having trouble reaching my assistant right now. Please leave your name and number after the tone. Goodbye."
         return plivo_xml(f"<Response><Speak>{xml_escape(reply)}</Speak><Hangup/></Response>")
     return phone_prompt_xml(user_id, call_uuid, reply)
+
+
+def bandwidth_xml(body):
+    return Response(
+        content='<?xml version="1.0" encoding="UTF-8"?>' + body,
+        media_type="application/xml"
+    )
+
+
+def bandwidth_event(payload):
+    expected_account = os.getenv("BANDWIDTH_ACCOUNT_ID", "").strip()
+    expected_app = os.getenv("BANDWIDTH_APPLICATION_ID", "").strip()
+    if not expected_account or not expected_app:
+        raise HTTPException(status_code=503, detail="Bandwidth is not configured on the server.")
+    if str(payload.get("accountId", "")).strip() != expected_account:
+        raise HTTPException(status_code=403, detail="Unexpected Bandwidth account.")
+    if str(payload.get("applicationId", "")).strip() != expected_app:
+        raise HTTPException(status_code=403, detail="Unexpected Bandwidth application.")
+    if payload.get("direction") != "inbound":
+        raise HTTPException(status_code=403, detail="Only inbound calls are enabled.")
+
+
+def bandwidth_prompt_xml(user_id, call_id, prompt):
+    base = os.getenv("APP_BASE_URL", "https://voice-hq-1.onrender.com").rstrip("/")
+    action = base + "/api/bandwidth/voice/gather"
+    safe_action = xml_escape(action, {'"': "&quot;"})
+    safe_prompt = xml_escape(prompt or "Hello! How can I help you today?")
+    return bandwidth_xml(
+        f'<Response><Gather input="speech" speechModel="phone_call" language="en-US" '
+        f'speechTimeout="8" gatherUrl="{safe_action}" gatherMethod="POST">'
+        f'<SpeakSentence>{safe_prompt}</SpeakSentence></Gather>'
+        f'<SpeakSentence>Sorry, I did not hear anything. Please call again. Goodbye.</SpeakSentence>'
+        f'<Hangup/></Response>'
+    )
+
+
+@app.post("/api/bandwidth/voice/initiate")
+async def bandwidth_voice_initiate(request: Request):
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid Bandwidth event payload.")
+    if not isinstance(payload, dict) or payload.get("eventType") != "initiate":
+        raise HTTPException(status_code=400, detail="Expected a Bandwidth initiate event.")
+    bandwidth_event(payload)
+    to_number = str(payload.get("to", "")).strip()
+    call_id = str(payload.get("callId", "")).strip()
+    if not to_number or not call_id:
+        raise HTTPException(status_code=400, detail="Bandwidth event is missing the called number or call ID.")
+    conn = db()
+    row = conn.execute("SELECT user_id FROM agents WHERE phone_number=?", (to_number,)).fetchone()
+    if not row:
+        conn.close()
+        return bandwidth_xml("<Response><SpeakSentence>This number is not connected to a Voice HQ business. Goodbye.</SpeakSentence><Hangup/></Response>")
+    user_id = row["user_id"]
+    existing = conn.execute("SELECT id FROM calls WHERE call_uuid=? AND user_id=?", (call_id, user_id)).fetchone()
+    if not existing:
+        conn.execute(
+            "INSERT INTO calls (user_id,mode,transcript,call_uuid) VALUES (?,?,?,?)",
+            (user_id, "inbound", "", call_id)
+        )
+        conn.commit()
+    conn.close()
+    agent = phone_agent_for_user(user_id)
+    return bandwidth_prompt_xml(user_id, call_id, agent["greeting"] or "Hello! How can I help you today?")
+
+
+@app.post("/api/bandwidth/voice/gather")
+async def bandwidth_voice_gather(request: Request):
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid Bandwidth gather payload.")
+    if not isinstance(payload, dict) or payload.get("eventType") != "gather":
+        raise HTTPException(status_code=400, detail="Expected a Bandwidth gather event.")
+    bandwidth_event(payload)
+    call_id = str(payload.get("callId", "")).strip()
+    to_number = str(payload.get("to", "")).strip()
+    caller_text = str(payload.get("text", "")).strip()
+    if not call_id or not to_number:
+        raise HTTPException(status_code=400, detail="Bandwidth gather event is missing the call ID or called number.")
+    conn = db()
+    row = conn.execute(
+        "SELECT user_id,business_name,agent_name,greeting,instructions,business_type,website,address,service_area,business_hours,services,faqs "
+        "FROM agents WHERE phone_number=?", (to_number,)
+    ).fetchone()
+    if not row:
+        conn.close()
+        return bandwidth_xml("<Response><SpeakSentence>This number is not connected to a Voice HQ business. Goodbye.</SpeakSentence><Hangup/></Response>")
+    user_id = row["user_id"]
+    call = conn.execute(
+        "SELECT id,transcript FROM calls WHERE call_uuid=? AND user_id=? ORDER BY id DESC LIMIT 1",
+        (call_id, user_id)
+    ).fetchone()
+    if not call:
+        conn.close()
+        return bandwidth_xml("<Response><SpeakSentence>Sorry, this call session expired. Goodbye.</SpeakSentence><Hangup/></Response>")
+    if not caller_text or caller_text.lower().startswith("speech timeout"):
+        conn.close()
+        return bandwidth_prompt_xml(user_id, call_id, "Sorry, I missed that. Could you say that again?")
+    history = []
+    for line in (call["transcript"] or "").splitlines()[-12:]:
+        if line.startswith("Caller: "):
+            history.append(ChatTurn(role="user", content=line[8:]))
+        elif line.startswith("Agent: "):
+            history.append(ChatTurn(role="assistant", content=line[7:]))
+    agent = tuple(row[key] for key in (
+        "business_name", "agent_name", "greeting", "instructions", "business_type",
+        "website", "address", "service_area", "business_hours", "services", "faqs"
+    ))
+    reply, ai_status = generate_reply(agent, caller_text, "inbound", history)
+    transcript = (call["transcript"] or "") + f"Caller: {caller_text}\\nAgent: {reply}\\n"
+    conn.execute("UPDATE calls SET transcript=? WHERE id=?", (transcript, call["id"]))
+    conn.commit()
+    conn.close()
+    if ai_status != "connected":
+        return bandwidth_xml("<Response><SpeakSentence>I'm having trouble reaching my assistant right now. Please try again later. Goodbye.</SpeakSentence><Hangup/></Response>")
+    return bandwidth_prompt_xml(user_id, call_id, reply)
 
 
 @app.get("/api/health")
