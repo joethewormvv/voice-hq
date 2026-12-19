@@ -602,11 +602,28 @@ def sms_status(request: Request):
     )
     from_number = os.getenv("BANDWIDTH_FROM_NUMBER", "").strip() or ((row["phone_number"] or "") if row else "")
     if bandwidth_ready:
-        return {"provider": "bandwidth", "configured": bool(from_number), "from_number": from_number}
+        return {
+            "provider": "bandwidth",
+            "configured": bool(from_number),
+            "from_number": from_number,
+            "note": "" if from_number else "Bandwidth credentials are present, but no sending number is configured."
+        }
+
+    telnyx_from = os.getenv("TELNYX_FROM_NUMBER", "").strip()
+    telnyx_ready = bool(os.getenv("TELNYX_API_KEY") and telnyx_from)
+    if telnyx_ready:
+        return {
+            "provider": "telnyx",
+            "configured": True,
+            "from_number": telnyx_from,
+            "note": ""
+        }
+
     return {
-        "provider": "telnyx",
-        "configured": bool(os.getenv("TELNYX_API_KEY") and os.getenv("TELNYX_FROM_NUMBER")),
-        "from_number": os.getenv("TELNYX_FROM_NUMBER", "")
+        "provider": None,
+        "configured": False,
+        "from_number": "",
+        "note": "No SMS provider is configured."
     }
 
 
