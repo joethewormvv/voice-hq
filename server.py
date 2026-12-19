@@ -547,9 +547,50 @@ async def vapi_server(request: Request):
     return {"received": True}
 
 
+def bandwidth_access_token():
+    client_id = os.getenv("BANDWIDTH_CLIENT_ID", "").strip()
+    client_secret = os.getenv("BANDWIDTH_CLIENT_SECRET", "").strip()
+    if not client_id or not client_secret:
+        raise HTTPException(status_code=503, detail="Bandwidth SMS credentials are not configured.")
+    credentials = __import__("base64").b64encode((client_id + ":" + client_secret).encode()).decode()
+    req = urllib.request.Request(
+        "https://api.bandwidth.com/api/v1/oauth2/token",
+        data=b"grant_type=client_credentials",
+        headers={
+            "Authorization": "Basic " + credentials,
+            "Content-Type": "application/x-www-form-urlencoded"
+        },
+        method="POST"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as response:
+            result = json.loads(response.read().decode())
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode(errors="replace")[:400]
+        raise HTTPException(status_code=502, detail="Bandwidth authentication failed: " + detail)
+    except urllib.error.URLError:
+        raise HTTPException(status_code=502, detail="Could not reach Bandwidth authentication.")
+    token = result.get("access_token") if isinstance(result, dict) else None
+    if not token:
+        raise HTTPException(status_code=502, detail="Bandwidth did not return an access token.")
+    return token
+
+
 @app.get("/api/sms/status")
 def sms_status(request: Request):
-    session_user(request)
+    user_id = session_user(request)
+    conn = db()
+    row = conn.execute("SELECT phone_number FROM agents WHERE user_id=?", (user_id,)).fetchone()
+    conn.close()
+    bandwidth_ready = bool(
+        os.getenv("BANDWIDTH_ACCOUNT_ID") and
+        os.getenv("BANDWIDTH_CLIENT_ID") and
+        os.getenv("BANDWIDTH_CLIENT_SECRET") and
+        os.getenv("BANDWIDTH_MESSAGING_APPLICATION_ID")
+    )
+    from_number = os.getenv("BANDWIDTH_FROM_NUMBER", "").strip() or ((row["phone_number"] or "") if row else "")
+    if bandwidth_ready:
+        return {"provider": "bandwidth", "configured": bool(from_number), "from_number": from_number}
     return {
         "provider": "telnyx",
         "configured": bool(os.getenv("TELNYX_API_KEY") and os.getenv("TELNYX_FROM_NUMBER")),
@@ -565,15 +606,61 @@ def sms_send(payload: SMSMessage, request: Request):
     destination = payload.to.strip()
     if not destination.startswith("+") or not destination[1:].isdigit() or len(destination) < 8 or len(destination) > 16:
         raise HTTPException(status_code=400, detail="Enter the recipient in international format, e.g. +12135551234.")
-    api_key = os.getenv("TELNYX_API_KEY")
-    sender = os.getenv("TELNYX_FROM_NUMBER")
-    if not api_key or not sender:
-        raise HTTPException(status_code=503, detail="SMS is not connected. Add TELNYX_API_KEY and TELNYX_FROM_NUMBER in Render Environment.")
     text_body = payload.message.strip()
     if not text_body:
         raise HTTPException(status_code=400, detail="Enter a text message.")
     if "reply stop" not in text_body.lower():
-        text_body += "\nReply STOP to opt out."
+        text_body += "\\nReply STOP to opt out."
+
+    bandwidth_account = os.getenv("BANDWIDTH_ACCOUNT_ID", "").strip()
+    bandwidth_app = os.getenv("BANDWIDTH_MESSAGING_APPLICATION_ID", "").strip()
+    bandwidth_ready = bool(
+        bandwidth_account and bandwidth_app and
+        os.getenv("BANDWIDTH_CLIENT_ID") and os.getenv("BANDWIDTH_CLIENT_SECRET")
+    )
+    if bandwidth_ready:
+        conn = db()
+        row = conn.execute("SELECT phone_number FROM agents WHERE user_id=?", (user_id,)).fetchone()
+        conn.close()
+        sender = os.getenv("BANDWIDTH_FROM_NUMBER", "").strip() or ((row["phone_number"] or "") if row else "")
+        if not sender:
+            raise HTTPException(status_code=503, detail="Save the Bandwidth phone number in Voice HQ before sending texts.")
+        token = bandwidth_access_token()
+        body = json.dumps({
+            "to": [destination],
+            "from": sender,
+            "text": text_body,
+            "applicationId": bandwidth_app
+        }).encode()
+        endpoint = "https://api.bandwidth.com/v1/build/accounts/" + urllib.parse.quote(bandwidth_account, safe="") + "/messages"
+        req = urllib.request.Request(
+            endpoint,
+            data=body,
+            headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+            method="POST"
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as response:
+                result = json.loads(response.read().decode())
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode(errors="replace")[:500]
+            raise HTTPException(status_code=502, detail="Bandwidth could not send the text: " + detail)
+        except urllib.error.URLError:
+            raise HTTPException(status_code=502, detail="Could not reach Bandwidth messaging.")
+        message_id = result.get("id") if isinstance(result, dict) else None
+        conn = db()
+        conn.execute(
+            "INSERT INTO sms_messages (user_id,recipient,message,provider_message_id,status) VALUES (?,?,?,?,?)",
+            (user_id, destination, text_body, message_id, "accepted")
+        )
+        conn.commit()
+        conn.close()
+        return {"sent": True, "message_id": message_id, "message": "Text accepted by Bandwidth."}
+
+    api_key = os.getenv("TELNYX_API_KEY")
+    sender = os.getenv("TELNYX_FROM_NUMBER")
+    if not api_key or not sender:
+        raise HTTPException(status_code=503, detail="SMS is not connected. Configure Bandwidth SMS credentials or Telnyx.")
     body = json.dumps({"from": sender, "to": destination, "text": text_body}).encode()
     req = urllib.request.Request(
         "https://api.telnyx.com/v2/messages",
