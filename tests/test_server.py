@@ -142,6 +142,33 @@ class VoiceHQTests(unittest.TestCase):
         self.assertEqual(result["storage_mode"], "local_filesystem")
 
 
+    def test_health_reports_bandwidth_inbound_and_sms_configuration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(server, "DB", Path(directory) / "voice_hq_test.db"):
+                with patch.dict(os.environ, {
+                    "BANDWIDTH_ACCOUNT_ID": "test-account",
+                    "BANDWIDTH_APPLICATION_ID": "test-application",
+                    "BANDWIDTH_CLIENT_ID": "test-client",
+                    "BANDWIDTH_CLIENT_SECRET": "test-secret",
+                    "BANDWIDTH_MESSAGING_APPLICATION_ID": "test-messaging-app",
+                }, clear=True):
+                    result = server.health()
+        self.assertEqual(result["phone_calls_provider"], "bandwidth")
+        self.assertTrue(result["phone_inbound_configured"])
+        self.assertTrue(result["sms_outbound_configured"])
+        self.assertFalse(result["outbound_voice_calls_enabled"])
+
+    def test_health_does_not_claim_phone_service_without_credentials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(server, "DB", Path(directory) / "voice_hq_test.db"):
+                with patch.dict(os.environ, {}, clear=True):
+                    result = server.health()
+        self.assertIsNone(result["phone_calls_provider"])
+        self.assertFalse(result["phone_calls_configured"])
+        self.assertFalse(result["phone_inbound_configured"])
+        self.assertFalse(result["sms_outbound_configured"])
+        self.assertFalse(result["outbound_voice_calls_enabled"])
+
     def test_plivo_phone_xml_collects_speech_and_returns_to_voice_hq(self):
         with patch.dict(os.environ, {"APP_BASE_URL": "https://voice-hq-1.onrender.com"}, clear=False):
             response = server.phone_prompt_xml(7, "call-123", "Thanks for calling.")
