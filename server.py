@@ -917,15 +917,39 @@ def health():
         storage_writable = True
     except (OSError, sqlite3.Error):
         storage_writable = False
+
+    bandwidth_inbound_configured = bool(
+        os.getenv("BANDWIDTH_ACCOUNT_ID") and os.getenv("BANDWIDTH_APPLICATION_ID")
+    )
+    bandwidth_sms_configured = bool(
+        os.getenv("BANDWIDTH_CLIENT_ID")
+        and os.getenv("BANDWIDTH_CLIENT_SECRET")
+        and os.getenv("BANDWIDTH_MESSAGING_APPLICATION_ID")
+    )
+    plivo_configured = bool(os.getenv("PLIVO_AUTH_ID") and os.getenv("PLIVO_AUTH_TOKEN"))
+
+    if bandwidth_inbound_configured:
+        phone_provider = "bandwidth"
+        phone_note = "Bandwidth inbound voice is configured at the environment level; confirm the number and callback in Bandwidth. Outbound voice calls are disabled."
+    elif plivo_configured:
+        phone_provider = "plivo"
+        phone_note = "Legacy Plivo credentials are present. Voice HQ's intended phone path is Bandwidth inbound voice; outbound voice calls are disabled."
+    else:
+        phone_provider = None
+        phone_note = "No inbound phone carrier is configured. Browser voice works without a phone number."
+
     return {
         "ok": storage_writable,
         "service": "Voice HQ",
         "ai_configured": bool(os.getenv("GEMINI_API_KEY") or os.getenv("OPENAI_API_KEY")),
         "ai_provider": "gemini" if os.getenv("GEMINI_API_KEY") else ("openai" if os.getenv("OPENAI_API_KEY") else None),
         "browser_voice_available": True,
-        "phone_calls_configured": bool(os.getenv("PLIVO_AUTH_ID") and os.getenv("PLIVO_AUTH_TOKEN")),
-        "phone_calls_provider": "plivo",
-        "phone_calls_note": "Real inbound and outbound calls use Plivo. Configure credentials and a voice-enabled number to activate.",
+        "phone_calls_configured": bandwidth_inbound_configured or plivo_configured,
+        "phone_calls_provider": phone_provider,
+        "phone_calls_note": phone_note,
+        "phone_inbound_configured": bandwidth_inbound_configured or plivo_configured,
+        "sms_outbound_configured": bandwidth_sms_configured,
+        "outbound_voice_calls_enabled": False,
         "storage_writable": storage_writable,
         "storage_mode": "render_persistent_disk" if str(DB).startswith("/var/data/") else "local_filesystem"
     }
