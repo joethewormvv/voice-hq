@@ -915,7 +915,7 @@ def require_bandwidth_webhook(request):
         or not hmac.compare_digest(supplied_password, expected_password)
     ):
         raise HTTPException(status_code=401, detail="Invalid webhook credentials.")
-    
+
 
 def bandwidth_event(payload):
     expected_account = os.getenv("BANDWIDTH_ACCOUNT_ID", "").strip()
