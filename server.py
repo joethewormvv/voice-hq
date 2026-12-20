@@ -1,6 +1,8 @@
 import json
 import os
 import sqlite3
+import psycopg
+from psycopg.rows import dict_row
 import urllib.error
 import urllib.request
 import urllib.parse
@@ -23,7 +25,63 @@ DB = Path(os.getenv("VOICE_HQ_DB", str(DEFAULT_DB)))
 app = FastAPI(title="Voice HQ")
 
 
+class DatabaseRow(dict):
+    """PostgreSQL dict row with the key and numeric indexing SQLite callers expect."""
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return tuple(self.values())[key]
+        return super().__getitem__(key)
+
+
+class PostgresCursor:
+    def __init__(self, cursor):
+        self._cursor = cursor
+
+    def fetchone(self):
+        row = self._cursor.fetchone()
+        return DatabaseRow(row) if row is not None else None
+
+    def fetchall(self):
+        return [DatabaseRow(row) for row in self._cursor.fetchall()]
+
+    def __iter__(self):
+        for row in self._cursor:
+            yield DatabaseRow(row)
+
+    @property
+    def rowcount(self):
+        return self._cursor.rowcount
+
+
+class PostgresConnection:
+    """Small DB-API compatibility layer for the app's existing SQLite-style queries."""
+    def __init__(self, connection):
+        self._connection = connection
+
+    def execute(self, sql, parameters=()):
+        # All application placeholders are positional question marks; PostgreSQL uses %s.
+        return PostgresCursor(self._connection.execute(sql.replace("?", "%s"), parameters or ()))
+
+    def commit(self):
+        self._connection.commit()
+
+    def close(self):
+        self._connection.close()
+
+
 def db():
+    database_url = os.getenv("DATABASE_URL", "").strip()
+    if database_url:
+        if not database_url.startswith(("postgres://", "postgresql://")):
+            raise RuntimeError("DATABASE_URL must be a PostgreSQL connection URL.")
+        connection = psycopg.connect(
+            database_url,
+            connect_timeout=10,
+            sslmode="require",
+            row_factory=dict_row,
+        )
+        return PostgresConnection(connection)
+
     DB.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB, timeout=20)
     conn.execute("PRAGMA busy_timeout=20000")
@@ -944,7 +1002,7 @@ def health():
         conn.execute("SELECT 1").fetchone()
         conn.close()
         storage_writable = True
-    except (OSError, sqlite3.Error):
+    except (OSError, sqlite3.Error, psycopg.Error):
         storage_writable = False
 
     bandwidth_inbound_configured = bool(
@@ -980,7 +1038,7 @@ def health():
         "sms_outbound_configured": bandwidth_sms_configured,
         "outbound_voice_calls_enabled": False,
         "storage_writable": storage_writable,
-        "storage_mode": "render_persistent_disk" if str(DB).startswith("/var/data/") else "local_filesystem"
+        "storage_mode": "supabase_postgres" if os.getenv("DATABASE_URL") else ("render_persistent_disk" if str(DB).startswith("/var/data/") else "local_filesystem")
     }
 
 
@@ -993,9 +1051,9 @@ def register(payload: Account, response: Response):
     if conn.execute("SELECT 1 FROM users WHERE email=?", (email,)).fetchone():
         conn.close()
         raise HTTPException(status_code=409, detail="An account with this email already exists.")
-    cur = conn.execute("INSERT INTO users(email,password_hash) VALUES (?,?)",
+    cur = conn.execute("INSERT INTO users(email,password_hash) VALUES (?,?) RETURNING id",
                        (email, password_hash(payload.password)))
-    user_id = cur.lastrowid
+    user_id = cur.fetchone()["id"]
     legacy = conn.execute("SELECT business_name,agent_name,voice,greeting,instructions FROM legacy_agent WHERE id=1").fetchone()
     if legacy and conn.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"] == 1:
         values = tuple(legacy)
@@ -1424,10 +1482,10 @@ def create_lead(payload: Lead, request: Request):
         raise HTTPException(status_code=400, detail="Add a phone number or email so the business can follow up.")
     conn = db()
     cur = conn.execute(
-        "INSERT INTO leads (user_id,name,phone,email,request,follow_up) VALUES (?,?,?,?,?,?)",
+        "INSERT INTO leads (user_id,name,phone,email,request,follow_up) VALUES (?,?,?,?,?,?) RETURNING id",
         (user_id, name, phone, email, request_text, follow_up)
     )
-    lead_id = cur.lastrowid
+    lead_id = cur.fetchone()["id"]
     conn.commit()
     conn.close()
     return {"saved": True, "id": lead_id}
