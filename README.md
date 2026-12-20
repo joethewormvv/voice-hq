@@ -117,3 +117,5 @@ Create a Stripe webhook endpoint at `/api/billing/webhook` and subscribe it to:
 The webhook signing secret must match the endpoint's Stripe signing secret. Do not place secret keys in source control or in browser code. Test in a Stripe sandbox before switching to live payments. Configure Stripe Tax and registrations as required before collecting tax; enabling automatic tax without active registrations does not ensure tax is collected.
 
 Billing remains inactive until the Stripe environment variables, recurring Price, and webhook are configured in the Stripe account and hosting environment.
+
+The PostgreSQL adapter has isolated unit coverage for placeholder conversion, row compatibility, and connection lifecycle. CI runs the same backend regression suite against the SQLite fallback; a real Supabase connection and persistence/restart test remain required before production rollout.
