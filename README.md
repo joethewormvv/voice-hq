@@ -74,7 +74,12 @@ uvicorn server:app --host 0.0.0.0 --port 10000
 
 The hosting platform should set the port as appropriate for its environment.
 
-For Render, mount a persistent disk at `/var/data`. Voice HQ automatically selects `/var/data/voice_hq.db` when that mount exists. Without a persistent disk, it falls back to the application filesystem, which may be cleared during a redeploy or restart. You can override the database location with `VOICE_HQ_DB`. The `/api/health` endpoint reports whether storage is writable and whether the app detected the Render persistent-disk path.
+Voice HQ supports two storage modes:
+
+- **Supabase PostgreSQL (recommended for hosted use):** set the Render secret environment variable `DATABASE_URL` to the Supabase Postgres connection string (use the Session pooler on port 5432 for persistent Render services, with SSL required). The app uses this connection when the variable is present.
+- **SQLite fallback:** mount a persistent Render disk at `/var/data` and Voice HQ selects `/var/data/voice_hq.db`; otherwise local SQLite files may be cleared on restart or redeploy. `VOICE_HQ_DB` can override the SQLite file path.
+
+Before enabling `DATABASE_URL` on the live service, apply the SQL in `migrations/001_widget_keys.sql` to the existing Supabase project. The other Voice HQ tables are expected to already exist. Never commit the database URL or its password. The `/api/health` endpoint reports `storage_mode: supabase_postgres` when the app is using PostgreSQL. A successful health check verifies connectivity, not a full account-data migration or restart test.
 
 
 ## Business onboarding and customer management
