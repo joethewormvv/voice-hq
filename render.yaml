@@ -12,3 +12,7 @@ services:
         value: 3.12.8
       - key: DATABASE_URL
         sync: false
+      - key: BANDWIDTH_CALLBACK_USERNAME
+        sync: false
+      - key: BANDWIDTH_CALLBACK_PASSWORD
+        sync: false
