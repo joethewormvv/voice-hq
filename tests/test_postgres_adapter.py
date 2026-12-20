@@ -64,7 +64,6 @@ class PostgresAdapterTests(unittest.TestCase):
         self.assertTrue(raw.committed)
         self.assertTrue(raw.closed)
 
-
     def make_request(self, authorization=None):
         headers = []
         if authorization is not None:
