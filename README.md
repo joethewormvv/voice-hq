@@ -74,8 +74,22 @@ uvicorn server:app --host 0.0.0.0 --port 10000
 
 The hosting platform should set the port as appropriate for its environment.
 
-For Render, mount a persistent disk at `/var/data`. Voice HQ automatically selects `/var/data/voice_hq.db` when that mount exists. Without a persistent disk, it falls back to the application filesystem, which may be cleared during a redeploy or restart. You can override the database location with `VOICE_HQ_DB`. The `/api/health` endpoint reports whether storage is writable and whether the app detected the Render persistent-disk path.
+Voice HQ supports two storage modes:
 
+- **Supabase PostgreSQL (recommended for hosted use):** set the Render secret environment variable `DATABASE_URL` to the Supabase Postgres connection string (use the Session pooler on port 5432 for persistent Render services, with SSL required). The app uses this connection when the variable is present.
+- **SQLite fallback:** mount a persistent Render disk at `/var/data` and Voice HQ selects `/var/data/voice_hq.db`; otherwise local SQLite files may be cleared on restart or redeploy. `VOICE_HQ_DB` can override the SQLite file path.
+
+Before enabling `DATABASE_URL` on the live service, apply the SQL in `migrations/001_widget_keys.sql` to the existing Supabase project. The other Voice HQ tables are expected to already exist. Never commit the database URL or its password. The `/api/health` endpoint reports `storage_mode: supabase_postgres` when the app is using PostgreSQL. A successful health check verifies connectivity, not a full account-data migration or restart test.
+
+
+## Bandwidth inbound voice security
+
+For Bandwidth Build or a standard Bandwidth Voice Application, configure callback Basic Auth on the voice application and set the matching Render secrets:
+
+- `BANDWIDTH_CALLBACK_USERNAME`
+- `BANDWIDTH_CALLBACK_PASSWORD`
+
+Voice HQ rejects Bandwidth initiate and gather webhooks unless these credentials match. Also configure `BANDWIDTH_ACCOUNT_ID` and `BANDWIDTH_APPLICATION_ID`; those values validate the webhook payload but are not a substitute for callback authentication. Do not put these credentials in source control.
 
 ## Business onboarding and customer management
 
@@ -112,3 +126,5 @@ Create a Stripe webhook endpoint at `/api/billing/webhook` and subscribe it to:
 The webhook signing secret must match the endpoint's Stripe signing secret. Do not place secret keys in source control or in browser code. Test in a Stripe sandbox before switching to live payments. Configure Stripe Tax and registrations as required before collecting tax; enabling automatic tax without active registrations does not ensure tax is collected.
 
 Billing remains inactive until the Stripe environment variables, recurring Price, and webhook are configured in the Stripe account and hosting environment.
+
+The PostgreSQL adapter has isolated unit coverage for placeholder conversion, row compatibility, and connection lifecycle. CI runs the same backend regression suite against the SQLite fallback; a real Supabase connection and persistence/restart test remain required before production rollout.
