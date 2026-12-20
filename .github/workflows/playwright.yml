@@ -1,0 +1,45 @@
+name: Voice HQ Playwright browser checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  chromium-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install Voice HQ and browser-test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+      - name: Install Chromium for Playwright
+        run: python -m playwright install --with-deps chromium
+      - name: Start Voice HQ
+        run: |
+          uvicorn server:app --host 127.0.0.1 --port 10000 > /tmp/voice-hq.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:10000/api/health > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/voice-hq.log
+          exit 1
+      - name: Run mobile Chromium smoke tests
+        env:
+          VOICE_HQ_BASE_URL: http://127.0.0.1:10000
+        run: python -m unittest discover -s tests/e2e -v
