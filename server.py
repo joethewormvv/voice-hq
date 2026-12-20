@@ -1,3 +1,5 @@
+import base64
+import hmac
 import json
 import os
 import sqlite3
@@ -887,6 +889,34 @@ def bandwidth_xml(body):
     )
 
 
+def require_bandwidth_webhook(request):
+    expected_username = os.getenv("BANDWIDTH_CALLBACK_USERNAME", "")
+    expected_password = os.getenv("BANDWIDTH_CALLBACK_PASSWORD", "")
+    if not expected_username or not expected_password:
+        raise HTTPException(status_code=503, detail="Bandwidth webhook authentication is not configured.")
+
+    authorization = request.headers.get("authorization", "")
+    scheme, separator, encoded = authorization.partition(" ")
+    if not separator or scheme.lower() != "basic" or not encoded.strip():
+        raise HTTPException(
+            status_code=401,
+            detail="Bandwidth webhook authentication required.",
+            headers={"WWW-Authenticate": "Basic"},
+        )
+    try:
+        decoded = base64.b64decode(encoded.strip(), validate=True).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        raise HTTPException(status_code=401, detail="Invalid webhook credentials.")
+
+    supplied_username, separator, supplied_password = decoded.partition(":")
+    if (
+        not separator
+        or not hmac.compare_digest(supplied_username, expected_username)
+        or not hmac.compare_digest(supplied_password, expected_password)
+    ):
+        raise HTTPException(status_code=401, detail="Invalid webhook credentials.")
+    
+
 def bandwidth_event(payload):
     expected_account = os.getenv("BANDWIDTH_ACCOUNT_ID", "").strip()
     expected_app = os.getenv("BANDWIDTH_APPLICATION_ID", "").strip()
@@ -916,6 +946,7 @@ def bandwidth_prompt_xml(user_id, call_id, prompt):
 
 @app.post("/api/bandwidth/voice/initiate")
 async def bandwidth_voice_initiate(request: Request):
+    require_bandwidth_webhook(request)
     try:
         payload = await request.json()
     except Exception:
@@ -947,6 +978,7 @@ async def bandwidth_voice_initiate(request: Request):
 
 @app.post("/api/bandwidth/voice/gather")
 async def bandwidth_voice_gather(request: Request):
+    require_bandwidth_webhook(request)
     try:
         payload = await request.json()
     except Exception:
