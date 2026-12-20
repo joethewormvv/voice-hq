@@ -26,11 +26,15 @@ app = FastAPI(title="Voice HQ")
 
 
 class DatabaseRow(dict):
-    """PostgreSQL dict row with the key and numeric indexing SQLite callers expect."""
+    """PostgreSQL dict row with SQLite-compatible value iteration and indexing."""
     def __getitem__(self, key):
         if isinstance(key, int):
             return tuple(self.values())[key]
         return super().__getitem__(key)
+
+    def __iter__(self):
+        # sqlite3.Row iterates over values; preserve that behavior for existing call sites.
+        return iter(self.values())
 
 
 class PostgresCursor:
