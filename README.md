@@ -82,6 +82,15 @@ Voice HQ supports two storage modes:
 Before enabling `DATABASE_URL` on the live service, apply the SQL in `migrations/001_widget_keys.sql` to the existing Supabase project. The other Voice HQ tables are expected to already exist. Never commit the database URL or its password. The `/api/health` endpoint reports `storage_mode: supabase_postgres` when the app is using PostgreSQL. A successful health check verifies connectivity, not a full account-data migration or restart test.
 
 
+## Bandwidth inbound voice security
+
+For Bandwidth Build or a standard Bandwidth Voice Application, configure callback Basic Auth on the voice application and set the matching Render secrets:
+
+- `BANDWIDTH_CALLBACK_USERNAME`
+- `BANDWIDTH_CALLBACK_PASSWORD`
+
+Voice HQ rejects Bandwidth initiate and gather webhooks unless these credentials match. Also configure `BANDWIDTH_ACCOUNT_ID` and `BANDWIDTH_APPLICATION_ID`; those values validate the webhook payload but are not a substitute for callback authentication. Do not put these credentials in source control.
+
 ## Business onboarding and customer management
 
 Each account has its own business profile, including business type, website, address, service area, operating hours, services and approved pricing, FAQs, greeting, voice, and receptionist instructions. This information is supplied to the AI when it answers customers. Leads can be tracked through new, contacted, qualified, closed, and lost stages and exported as CSV. Conversation history is saved per account.
