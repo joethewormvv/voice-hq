@@ -44,6 +44,7 @@ class PostgresAdapterTests(unittest.TestCase):
         self.assertEqual(row[0], 42)
         self.assertEqual(row["name"], "Voice HQ")
         self.assertEqual(row[1], "Voice HQ")
+        self.assertEqual(tuple(row), (42, "Voice HQ"))
 
     def test_fetchall_wraps_rows_with_sqlite_compatible_indexing(self):
         raw = FakeConnection()
