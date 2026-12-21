@@ -46,7 +46,10 @@ button:disabled{opacity:.6}
 <button id="loginButton" onclick="authenticate('login')">Sign in</button>
 <button id="registerButton" onclick="authenticate('register')">Create account</button>
 </div>
-<p id="authMessage" class="muted" role="status"></p>
+<p id="authMessage" class="muted" role="status"></p><hr style="border:0;border-top:1px solid #293653;margin-top:22px"><h2>Test Jarvis Voice</h2><p class="muted">Free microphone and speaker test. No account required. This demo echoes your words; it is not connected to AI.</p><button type="button" onclick="testJarvisVoice()">🎙 Test Jarvis Voice</button><button type="button" onclick="jarvisDemoSpeak('Jarvis voice test online. Ready when you are.')">Test speaker</button><p id="jarvisTestStatus" role="status" aria-live="polite"></p><script>
+function jarvisDemoSpeak(message){if(!window.speechSynthesis){document.getElementById('jarvisTestStatus').textContent='Speaker synthesis unavailable.';return;}const u=new SpeechSynthesisUtterance(message);u.lang='en-US';u.rate=0.95;window.speechSynthesis.cancel();window.speechSynthesis.speak(u);}
+function testJarvisVoice(){const status=document.getElementById('jarvisTestStatus');const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R){status.textContent='Speech recognition unavailable. Open this page in Chrome.';return;}const rec=new R();rec.lang='en-US';rec.onstart=()=>status.textContent='Listening. Say something.';rec.onresult=e=>{const words=e.results[0][0].transcript;status.textContent='Heard: '+words;jarvisDemoSpeak('I heard you say: '+words);};rec.onerror=e=>status.textContent='Microphone error: '+e.error;rec.onend=()=>{if(status.textContent==='Listening. Say something.')status.textContent='No speech detected. Try again.';};try{rec.start();}catch(e){status.textContent=e.message;}}
+</script>
 </section>
 
 <div id="dashboard">
