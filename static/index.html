@@ -331,7 +331,7 @@ function setupRecognition(){
     await send(true);
     if(handsFree) setTimeout(()=>{try{recognition.start();}catch(e){}},450);
   };
-  recognition.onerror=event=>{document.getElementById('aiStatus').textContent='Microphone: '+event.error+'. Check browser microphone permission.';};
+  recognition.onerror=event=>{listening=false;handsFree=false;document.getElementById('autoButton').textContent='Hands-free: Off';document.getElementById('micButton').textContent='🎙 Talk to agent';const hints={'not-allowed':'Allow microphone access in Chrome site settings.','audio-capture':'No microphone available. Close other recording apps.','network':'Speech service unavailable. Try natural live voice or type a message.','no-speech':'No speech detected. Tap and speak again.'};document.getElementById('aiStatus').textContent=hints[event.error]||('Microphone: '+event.error);};
   recognition.onend=()=>{listening=false;document.getElementById('micButton').textContent='🎙 Talk to agent';};
   return true;
 }
@@ -341,7 +341,7 @@ function toggleMic(){
     return;
   }
   if(listening){recognition.stop();return;}
-  try{recognition.start();}catch(e){document.getElementById('aiStatus').textContent='Microphone is starting. Try again in a moment.';}
+  try{recognition.start();document.getElementById('aiStatus').textContent='Starting microphone…';}catch(e){recognition=null;document.getElementById('aiStatus').textContent='Microphone could not start: '+e.message+'. Tap Talk to agent again.';}
 }
 function toggleAuto(){
   handsFree=!handsFree;
